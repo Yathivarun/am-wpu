@@ -318,6 +318,29 @@ Everything after the match — composition, caching, display — is the same cod
 as base mode, onto the same `data/base_scenes/` backgrounds. Only the source
 of the identity and the cutouts differs.
 
+**Demo mode** (`--demo`, or `demo_mode: true`) is diagnostic mode whose gallery
+fills itself, for showing the character pipeline without the FRU/SAU stations or
+the master server. Someone the unit does not know stands in front of it; after
+`demo_auto_enrol_s` (default 2 s), or when the operator presses `demo_enrol_key`
+(default `e`) on the wall display, the unit sends its best captures to
+sketch-service (`demo_service_url`, `POST /v1/sketch/character/frames`). The
+character art that comes back and the unit's own recognition vector become an
+entry in `data/demo_gallery/`, and the person's character slides show on the
+next frame.
+
+- Captures are held in memory only; the art stays on the unit (folders 700,
+  files 600). Nothing goes to the master server or MinIO.
+- Entries are deleted when the service stops and after `demo_retention_h`.
+- Single slides only, no duo.
+- Gender: `demo_gender` if set, else sketch-service estimates it (demo only;
+  production takes it from the registration record).
+- sketch-service needs `SKETCH_SERVICE_DEMO_ENABLED=true`; `main.py --demo
+  --check` reports whether the unit can reach it.
+
+```bash
+python main.py --service all --demo            # or demo_mode: true in config.yaml
+```
+
 ### Composed on the Pi, or pre-composed
 
 `scene_source` (face_recognition config) picks where a visitor's scene slides
