@@ -1,0 +1,154 @@
+"""Demo mode enroller: captures kept in memory, triggers, the gallery entry it writes, retention."""
+
+import base64
+import io
+import json
+import os
+import stat
+import time
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+from PIL import Image
+
+from wpu_client.services.face_recognition import demo_enrol
+from wpu_client.services.face_recognition.asset_fetcher import load_cached_character_art
+from wpu_client.services.face_recognition.demo_enrol import DemoEnroller
+from wpu_client.services.face_recognition.diagnostic_gallery import DiagnosticGallery
+
+
+def _cfg(**kw):
+    base = dict(demo_service_url="http://svc:18090", demo_auto_enrol_s=2.0, demo_frames=3,
+                demo_gender=None, demo_retention_h=24.0, demo_timeout_s=5.0)
+    base.update(kw)
+    return SimpleNamespace(**base)
+
+
+def _frame(seed=0):
+    rng = np.random.default_rng(seed)
+    return rng.integers(0, 255, (240, 320, 3), dtype=np.uint8)
+
+
+def _webp():
+    buf = io.BytesIO()
+    Image.new("RGBA", (16, 20), (10, 20, 30, 255)).save(buf, "WEBP")
+    return base64.b64encode(buf.getvalue()).decode()
+
+
+def _response():
+    geo = {"character_id": "M01", "registry_version": "stock-v2", "crop_box": [1, 2, 17, 22],
+           "scene_size": [100, 100], "art_size": [16, 20]}
+    return {"characters": [{"character_id": "M01", "artifact": "character_M01.webp", "geometry": geo}],
+            "artifacts": [{"name": "character_M01.webp", "data": _webp()}],
+            "generation": {"gender": "male", "gender_source": "estimated", "registry_version": "stock-v2"}}
+
+
+class _Resp:
+    def __init__(self, code, body):
+        self.status_code, self._body, self.text = code, body, json.dumps(body)
+
+    def json(self):
+        return self._body
+
+
+@pytest.fixture
+def posted(monkeypatch):
+    calls = []
+
+    def fake_post(url, json=None, timeout=None):
+        calls.append((url, json))
+        return _Resp(200, _response())
+
+    monkeypatch.setattr(demo_enrol.httpx, "post", fake_post)
+    return calls
+
+
+def _wait(pred, s=5.0):
+    end = time.time() + s
+    while time.time() < end:
+        if pred():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def test_keeps_only_the_best_captures(tmp_path):
+    e = DemoEnroller(_cfg(), str(tmp_path), "mobilenet")
+    for i in range(12):
+        e.offer("t1", _frame(i), (10, 10, 40 + i * 5, 40 + i * 5), np.ones(512))
+    kept = e._samples["t1"]
+    assert len(kept) == demo_enrol.KEEP and kept[0][0] >= kept[-1][0]
+
+
+def test_auto_trigger_waits_for_time_and_captures(tmp_path, posted):
+    e = DemoEnroller(_cfg(), str(tmp_path), "mobilenet")
+    for i in range(3):
+        e.offer("t1", _frame(i), (10, 10, 80, 80), np.ones(512))
+    e.tick(["t1"])
+    assert posted == []                                # held < 2 s
+    e._first_seen["t1"] -= 5
+    e.tick(["t1"])
+    assert _wait(lambda: (tmp_path / "x").exists() or any(p.name.startswith("demo-") for p in tmp_path.iterdir()))
+    url, body = posted[0]
+    assert url == "http://svc:18090/v1/sketch/character/frames"
+    assert len(body["frames"]) == 3 and "gender" not in body
+
+
+def test_entry_is_a_private_gallery_entry_with_character_art(tmp_path, posted):
+    e = DemoEnroller(_cfg(demo_gender="male"), str(tmp_path), "mobilenet")
+    e.offer("t1", _frame(), (10, 10, 80, 80), np.ones(512))
+    assert e.enrol("t1", reason="key")
+    assert _wait(lambda: any(p.name.startswith("demo-") for p in tmp_path.iterdir()))
+    entry = next(p for p in tmp_path.iterdir() if p.name.startswith("demo-"))
+    assert posted[0][1]["gender"] == "male"
+    assert stat.S_IMODE(os.stat(entry).st_mode) == 0o700
+    assert stat.S_IMODE(os.stat(entry / "meta.json").st_mode) == 0o600
+    g = DiagnosticGallery(str(tmp_path))
+    assert g.load() == 1
+    ge = g.entries()[0]
+    assert ge.gender == "male" and "mobilenet" in ge.vectors
+    arts = load_cached_character_art(entry / "characters")
+    assert [a["character_id"] for a in arts] == ["M01"]
+    assert not list(tmp_path.glob("*.jpg")) and not list(entry.rglob("*.jpg"))   # captures never on disk
+
+
+def test_failed_request_writes_nothing(tmp_path, monkeypatch):
+    monkeypatch.setattr(demo_enrol.httpx, "post", lambda *a, **k: _Resp(422, {"error": "NO_FACE"}))
+    e = DemoEnroller(_cfg(), str(tmp_path), "mobilenet")
+    e.offer("t1", _frame(), (10, 10, 80, 80), np.ones(512))
+    e.enrol("t1")
+    assert _wait(lambda: "t1" not in e._busy)
+    assert not any(p.name.startswith(("demo-", ".demo-")) for p in tmp_path.iterdir())
+
+
+def test_purge_removes_old_and_all(tmp_path):
+    old, new = tmp_path / "demo-old", tmp_path / "demo-new"
+    old.mkdir()
+    new.mkdir()
+    (tmp_path / "seeded").mkdir()                      # not a demo entry: never touched
+    past = time.time() - 48 * 3600
+    os.utime(old, (past, past))
+    e = DemoEnroller(_cfg(), str(tmp_path), "mobilenet")   # purges > 24 h at start
+    assert not old.exists() and new.exists()
+    e.purge()
+    assert not new.exists() and (tmp_path / "seeded").exists()
+
+
+def test_service_reads_demo_art_and_skips_duo(tmp_path, posted):
+    from wpu_client.services.face_recognition import face_service as fs
+
+    e = DemoEnroller(_cfg(), str(tmp_path), "mobilenet")
+    e.offer("t1", _frame(), (10, 10, 80, 80), np.ones(512))
+    e.enrol("t1")
+    assert _wait(lambda: any(p.name.startswith("demo-") for p in tmp_path.iterdir()))
+    s = object.__new__(fs.FaceRecognitionService)
+    s._diagnostic_mode = True
+    s._gallery = DiagnosticGallery(str(tmp_path))
+    s._gallery.load()
+    s._demo = e
+    s.config = SimpleNamespace(scene_source="compose", scene_source_fallback=False)
+    slug = s._gallery.entries()[0].slug
+    cut = s._cutouts_for(slug)
+    assert [a["character_id"] for a in cut["characters"]] == ["M01"] and cut["sau"] is None
+    assert s._build_duo_sketch_dir({}, {}, slug, slug) is None

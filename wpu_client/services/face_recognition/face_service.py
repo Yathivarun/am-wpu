@@ -47,6 +47,7 @@ from wpu_client.services.face_recognition.base_composer import (
     compose_single_face,
 )
 from wpu_client.services.face_recognition.capture_store import build_from_config as build_capture_store
+from wpu_client.services.face_recognition.demo_enrol import DemoEnroller
 from wpu_client.services.face_recognition.diagnostic_gallery import DiagnosticGallery
 from wpu_client.services.face_recognition.local_assets import resolve_local_cutouts
 from wpu_client.utils.http import HTTPClient
@@ -352,6 +353,8 @@ class FaceRecognitionService(ServiceBase):
         # "cache" | "gallery" | "server" — for the capture record.
         self._last_match_source: Optional[str] = None
         self._last_gallery_check = 0.0
+        # Demo mode (diagnostic + self-filling gallery); see demo_enrol.py.
+        self._demo: Optional[DemoEnroller] = None
 
     def start(self) -> None:
         """Start the face recognition service."""
@@ -467,6 +470,15 @@ class FaceRecognitionService(ServiceBase):
         # Diagnostic (offline) mode: load the local seeded gallery. Recognition
         # then happens entirely on-device — no server /identify calls.
         if self._diagnostic_mode:
+            if getattr(self.config, "demo_mode", False):
+                self._demo = DemoEnroller(self.config, self.config.diagnostic_gallery_dir,
+                                          self._model_name, on_enrolled=self._on_demo_enrolled)
+                self.event_bus.subscribe("display.key", self._on_demo_enrol_key)
+                logger.info(
+                    f"DEMO MODE ON — unrecognised faces are enrolled here (auto after "
+                    f"{self.config.demo_auto_enrol_s}s, or the '{self.config.demo_enrol_key}' key); "
+                    f"character art from {self.config.demo_service_url}; single slides only"
+                )
             self._gallery = DiagnosticGallery(self.config.diagnostic_gallery_dir)
             count = self._gallery.load()
             logger.info(
@@ -512,6 +524,10 @@ class FaceRecognitionService(ServiceBase):
         if self._http_client:
             self._http_client.close()
             self._http_client = None
+
+        if getattr(self, "_demo", None) is not None:
+            # Demo visitors are not kept: their art and vectors go with the session.
+            self._demo.purge()
 
         logger.info("Face recognition service stopped")
 
@@ -569,6 +585,7 @@ class FaceRecognitionService(ServiceBase):
                 logger.debug(f"[Loop #{loop_count}] Starting face detection cycle...")
                 self._reload_gallery_if_changed()
                 self._capture_and_process()
+                self._demo_tick()
                 self._check_person_timeout()
                 self._publish_overlay()
             except Exception as e:
@@ -726,6 +743,8 @@ class FaceRecognitionService(ServiceBase):
             self._last_match_source = None
             if self._process_face_vector(face_vector, bgr_frame, bbox_area):
                 processed_count += 1
+            if getattr(self, "_demo", None) is not None:
+                self._demo_offer(face_vector, bgr_frame, (x, y, face_width, face_height))
             if records is not None:
                 self._fill_identity(rec, face_vector)
 
@@ -1115,6 +1134,46 @@ class FaceRecognitionService(ServiceBase):
             "displayed": displayed,
         }
 
+    # ─────────────────────────────────────────────────────────────────────
+    # Demo mode hooks (see demo_enrol.py)
+    # ─────────────────────────────────────────────────────────────────────
+
+    def _unrecognised_ids(self) -> list[str]:
+        with self._person_lock:
+            return [rid for rid, e in self._tracked_faces.items() if e["unrecognized"]]
+
+    def _demo_offer(self, face_vector: list[float], frame: np.ndarray, box) -> None:
+        """Hand this frame to the enroller if the face is tracked as unrecognised."""
+        with self._person_lock:
+            match = self._match_cached_faces(face_vector)
+            if match is None or not self._tracked_faces[match[0]]["unrecognized"]:
+                return
+            rid = match[0]
+        try:
+            self._demo.offer(rid, frame, box, face_vector)
+        except Exception as e:
+            logger.debug(f"Demo capture skipped: {e}")
+
+    def _demo_tick(self) -> None:
+        if getattr(self, "_demo", None) is None:
+            return
+        ids = self._unrecognised_ids()
+        self._demo.forget(ids)
+        self._demo.tick(ids)
+
+    def _on_demo_enrol_key(self, event) -> None:
+        key = str((getattr(event, "data", None) or {}).get("key", ""))
+        if self._demo is None or key.lower() != str(self.config.demo_enrol_key).lower():
+            return
+        tid = self._demo.enrol_best(self._unrecognised_ids())
+        if tid is None:
+            logger.info("Enrol key: no unrecognised face with captures in view")
+
+    def _on_demo_enrolled(self, slug: str) -> None:
+        # Re-read the gallery on the next loop: the new entry is picked up and the
+        # "Not recognized" face is released, so it matches on the next frame.
+        self._last_gallery_check = 0.0
+
     def _reload_gallery_if_changed(self) -> None:
         """Diagnostic mode: pick up people seeded (or re-seeded) while running.
 
@@ -1185,7 +1244,11 @@ class FaceRecognitionService(ServiceBase):
             entry = self._gallery.get_entry(registration_id) if self._gallery else None
             if entry is None:
                 return {"sau": None, "fru": None}
-            return resolve_local_cutouts(entry.sketch_dir, entry.meta)
+            cutouts = resolve_local_cutouts(entry.sketch_dir, entry.meta)
+            # Character art kept beside the gallery entry (demo mode writes it there,
+            # in the same layout base mode caches downloads in).
+            cutouts["characters"] = load_cached_character_art(Path(entry.sketch_dir).parent / "characters")
+            return cutouts
 
         raw_dir = self._assets_dir(registration_id) / RAW_DIR_NAME
         cutouts = {}
@@ -1394,6 +1457,9 @@ class FaceRecognitionService(ServiceBase):
         # composing here. A unit configured never to compose (precomposed,
         # no fallback) shows each person's own slides instead.
         if "compose" not in self._scene_sources():
+            return None
+        # Demo mode shows each visitor's own single slides only.
+        if getattr(self, "_demo", None) is not None:
             return None
 
         cutouts_a = self._cutouts_for(id_a)

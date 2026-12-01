@@ -70,6 +70,7 @@ def run_preflight(args) -> int:
         settings = reload_settings(args.config) if args.config else get_settings()
         if args.diagnostic:
             settings.services.face_recognition.diagnostic_mode = True
+        _apply_demo(settings.services.face_recognition, args.demo)
         diagnostic = settings.services.face_recognition.diagnostic_mode
         config_path = Path(args.config) if args.config else CONFIG_DIR / "config.yaml"
         results = health.run_checks(settings, diagnostic, config_path)
@@ -120,6 +121,16 @@ class ServiceOrchestrator:
         logger.info("All services stopped")
 
 
+def _apply_demo(fr, flag: bool) -> None:
+    """--demo (or demo_mode in config): diagnostic mode on the demo gallery."""
+    if flag:
+        fr.demo_mode = True
+    if fr.demo_mode:
+        fr.diagnostic_mode = True
+        fr.diagnostic_gallery_dir = fr.demo_gallery_dir
+        logger.info(f"Demo mode: gallery {fr.demo_gallery_dir}, art from {fr.demo_service_url}")
+
+
 def main():
     """Main entry point."""
     parser = argparse.ArgumentParser(description="WPU Client - Face Recognition Slideshow")
@@ -146,6 +157,13 @@ def main():
         action="store_true",
         help="Offline diagnostic mode: recognise faces against the local seeded "
              "gallery (no server) and show each person's own local sketches",
+    )
+    parser.add_argument(
+        "--demo",
+        action="store_true",
+        help="Demo mode: diagnostic mode whose gallery fills itself. Unrecognised faces "
+             "are enrolled at the unit and get character art from sketch-service "
+             "(demo_service_url); nothing goes to the master server. Single slides only.",
     )
     parser.add_argument(
         "--check",
@@ -178,6 +196,7 @@ def main():
     if args.diagnostic:
         settings.services.face_recognition.diagnostic_mode = True
         logger.info("Diagnostic mode enabled via --diagnostic flag")
+    _apply_demo(settings.services.face_recognition, args.demo)
 
     # Imported here rather than at module scope so --check above still runs on
     # a box where picamera2/cv2/onnxruntime are missing or broken.

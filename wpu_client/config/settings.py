@@ -139,6 +139,21 @@ class FaceRecognitionConfig(BaseModel):
     # 0 = load once at start.
     diagnostic_gallery_reload_s: float = 5.0
 
+    # Demo mode (main.py --demo): diagnostic mode whose gallery fills itself. An
+    # unrecognised face is enrolled at the unit; sketch-service makes character art from
+    # the unit's own captures (POST /v1/sketch/character/frames). Captures stay in memory,
+    # art stays on the unit; the master server and MinIO are never used. Single slides
+    # only (no duo). See services/face_recognition/demo_enrol.py.
+    demo_mode: bool = False
+    demo_service_url: str = "http://192.168.1.11:18090"
+    demo_gallery_dir: str = "data/demo_gallery"
+    demo_auto_enrol_s: float = 2.0    # unrecognised face held this long -> enrol; 0 = key only
+    demo_enrol_key: str = "e"         # key on the wall display that enrols the face in view
+    demo_frames: int = 3              # best captures sent (1-5)
+    demo_gender: Optional[Literal["male", "female"]] = None   # None: the service estimates it
+    demo_retention_h: float = 24.0    # entries older than this are removed at start
+    demo_timeout_s: float = 60.0
+
     capture_store: CaptureStoreConfig = Field(default_factory=CaptureStoreConfig)
 
 

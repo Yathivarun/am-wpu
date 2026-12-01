@@ -942,6 +942,12 @@ class SlideshowWindow(Gtk.ApplicationWindow):
                 self.unfullscreen()
             else:
                 self.fullscreen()
+        else:
+            # Any other key is offered to the other services (demo mode's enrol key).
+            name = Gdk.keyval_name(keyval) or ""
+            bus = getattr(self.service, "event_bus", None)
+            if bus is not None and name:
+                bus.publish(Event(event_type="display.key", data={"key": name}))
         return False
 
 

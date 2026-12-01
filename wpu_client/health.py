@@ -256,8 +256,13 @@ def check_gallery(settings) -> Result:
     from wpu_client.services.face_recognition.diagnostic_gallery import DiagnosticGallery
     from wpu_client.services.face_recognition.local_assets import resolve_local_cutouts
 
-    gallery = DiagnosticGallery(settings.services.face_recognition.diagnostic_gallery_dir)
+    fr = settings.services.face_recognition
+    gallery = DiagnosticGallery(fr.diagnostic_gallery_dir)
     loaded = gallery.load()
+    if getattr(fr, "demo_mode", False):
+        # Demo mode's gallery starts empty and fills as visitors are enrolled; its
+        # entries carry character art, not SAU/FRU cutouts.
+        return Result("gallery", OK, f"demo gallery {fr.diagnostic_gallery_dir}: {loaded} enrolled now")
     if not loaded:
         return Result(
             "gallery", FAIL,
@@ -296,6 +301,25 @@ def check_server(settings) -> Result:
         return Result("server", OK, f"{host} responded HTTP {response.status_code}")
     except httpx.HTTPError as e:
         return Result("server", FAIL, f"{host} unreachable ({type(e).__name__}: {e})")
+
+
+def check_demo_service(settings) -> Result:
+    """Demo mode only: can this unit reach sketch-service, and is its demo endpoint ready?"""
+    import httpx
+
+    base = str(settings.services.face_recognition.demo_service_url).rstrip("/")
+    try:
+        r = httpx.get(f"{base}/readyz", timeout=PROBE_TIMEOUT)
+    except httpx.HTTPError as e:
+        return Result("demo_service", FAIL, f"{base} unreachable ({type(e).__name__}: {e})")
+    try:
+        body = r.json()
+    except ValueError:
+        body = {}
+    if body.get("ready"):
+        return Result("demo_service", OK, f"{base} ready")
+    return Result("demo_service", WARN if r.status_code == 503 else FAIL,
+                  f"{base} answered HTTP {r.status_code} (not ready: {body or r.text[:80]})")
 
 
 def check_camera() -> Result:
@@ -401,6 +425,8 @@ def run_checks(settings, diagnostic: bool, config_path: Path) -> list[Result]:
     ]
     if diagnostic:
         results.append(check_gallery(settings))
+        if getattr(settings.services.face_recognition, "demo_mode", False):
+            results.append(check_demo_service(settings))
     else:
         results.append(check_server(settings))
     results += [check_camera(), check_identity(), check_log_dir(), check_alloy(), check_disk()]
