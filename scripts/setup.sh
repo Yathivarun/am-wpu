@@ -151,7 +151,7 @@ Environment=XDG_RUNTIME_DIR=/run/user/$RUN_UID"
   echo "   app dir : $APP_DIR"
   echo "   user    : $RUN_USER (uid $RUN_UID)"
   echo "   session : ${XDG_SESSION_TYPE:-unknown}"
-  for unit in slideshow-server.service slideshow-diagnostic.service slideshow-only.service; do
+  for unit in slideshow-server.service slideshow-diagnostic.service slideshow-only.service slideshow-demo.service; do
     awk -v app="$APP_DIR" -v usr="$RUN_USER" -v disp="$display_env" '
       /^# TEMPLATE|^# scripts\/setup\.sh|^# values detected/ { next }
       { gsub(/@APP_DIR@/, app); gsub(/@RUN_USER@/, usr); gsub(/@DISPLAY_ENV@/, disp); print }
@@ -161,9 +161,9 @@ Environment=XDG_RUNTIME_DIR=/run/user/$RUN_UID"
 }
 
 step_enable() {
-  echo "== enable: server mode on boot, the other two off"
+  echo "== enable: server mode on boot, the others off"
   # Server mode is what a deployed kiosk runs, so it is the one enabled at boot.
-  # The other two are installed and ready but disabled — they exist to be turned
+  # The others are installed and ready but disabled — they exist to be turned
   # on deliberately, one at a time.
   #
   # Enabled, NOT started. Whichever unit runs holds the camera and the display
@@ -175,7 +175,8 @@ step_enable() {
   $SUDO systemctl enable slideshow-server.service
   $SUDO systemctl disable slideshow-diagnostic.service 2>/dev/null || true
   $SUDO systemctl disable slideshow-only.service 2>/dev/null || true
-  for unit in slideshow-server.service slideshow-diagnostic.service slideshow-only.service; do
+  $SUDO systemctl disable slideshow-demo.service 2>/dev/null || true
+  for unit in slideshow-server.service slideshow-diagnostic.service slideshow-only.service slideshow-demo.service; do
     $SUDO systemctl stop "$unit" 2>/dev/null || true
   done
 }
@@ -222,18 +223,19 @@ done
 
 cat <<'EOF'
 
-Setup complete — nothing is running yet. Three services are installed and the
+Setup complete — nothing is running yet. Four services are installed and the
 camera is free.
 
     slideshow-server.service      ENABLED  — starts on boot (recognition + slideshow)
     slideshow-diagnostic.service  disabled — offline, local gallery
     slideshow-only.service        disabled — display only, no camera
+    slideshow-demo.service        disabled — demo: enrol on the spot (needs sketch-service)
 
 Check config/config.yaml, then start server mode now (or just reboot):
     scripts/switch-mode.sh server
 
 Switch modes (each stops the others):
-    scripts/switch-mode.sh server | diagnostic | only | stop | status
+    scripts/switch-mode.sh server | diagnostic | only | demo | stop | status
 
 Verify a unit before or after starting it:
     .venv/bin/python main.py --check
@@ -241,4 +243,5 @@ Verify a unit before or after starting it:
 Run in the foreground with live logs instead (needs the camera free):
     .venv/bin/python main.py --service all              # server mode
     .venv/bin/python main.py --service all --diagnostic # diagnostic mode
+    .venv/bin/python main.py --service all --demo       # demo mode
 EOF

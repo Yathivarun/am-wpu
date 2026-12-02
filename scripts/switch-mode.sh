@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Start one mode, stop the others, or stop everything.
 #
-# The three units are mutually exclusive (Conflicts= in each): server and
-# diagnostic both hold the camera, and all three drive the fullscreen display.
+# The four units are mutually exclusive (Conflicts= in each): server,
+# diagnostic and demo hold the camera, and all four drive the fullscreen display.
 # systemd stops whichever is running when you start another, so these are
 # one-way switches, not a start-on-top-of.
 #
@@ -11,13 +11,14 @@
 # Use `enable`/`disable` to change what comes up on boot.
 set -euo pipefail
 
-UNITS=(slideshow-server.service slideshow-diagnostic.service slideshow-only.service)
+UNITS=(slideshow-server.service slideshow-diagnostic.service slideshow-only.service slideshow-demo.service)
 
 unit_for() {
   case "$1" in
     server)     echo slideshow-server.service ;;
     diagnostic) echo slideshow-diagnostic.service ;;
     only)       echo slideshow-only.service ;;
+    demo)       echo slideshow-demo.service ;;
     *)          return 1 ;;
   esac
 }
@@ -29,7 +30,8 @@ usage: switch-mode.sh <command>
   server              start recognition + slideshow (online, via the server)
   diagnostic          start recognition + slideshow (offline, local gallery)
   only                start the slideshow alone — no camera, no recognition
-  stop                stop all three; releases the camera and the display
+  demo                start demo mode: enrol visitors on the spot (needs sketch-service)
+  stop                stop all modes; releases the camera and the display
   status              what is running, and what starts on boot
   logs [mode]         follow the log of a mode (default: whichever is running)
   enable <mode>       make this mode the one that starts on boot
@@ -39,7 +41,7 @@ USAGE
 }
 
 case "${1:-}" in
-  server|diagnostic|only)
+  server|diagnostic|only|demo)
     sudo systemctl start "$(unit_for "$1")"
     ;;
   stop)

@@ -4,7 +4,7 @@
 
 [Unit]
 Description=WPU slideshow — display only (stock images/videos, no recognition)
-Conflicts=slideshow-server.service slideshow-diagnostic.service
+Conflicts=slideshow-server.service slideshow-diagnostic.service slideshow-demo.service
 
 [Service]
 Type=simple

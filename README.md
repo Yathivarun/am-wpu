@@ -167,8 +167,8 @@ client on built-in defaults pointing at a hardcoded host.
 
 ## Services
 
-Three systemd units are installed by `setup.sh`. They are mutually exclusive:
-the two recognition modes both hold the camera, and all three drive the
+Four systemd units are installed by `setup.sh`. They are mutually exclusive:
+the three recognition modes hold the camera, and all four drive the
 fullscreen display, so starting one stops the others.
 
 | Unit | What it runs | On boot |
@@ -176,8 +176,9 @@ fullscreen display, so starting one stops the others.
 | `slideshow-server.service` | Recognition + slideshow, identities from the server | **enabled** |
 | `slideshow-diagnostic.service` | Recognition + slideshow, identities from the local gallery — fully offline | disabled |
 | `slideshow-only.service` | Slideshow alone — no camera, no models, no server | disabled |
+| `slideshow-demo.service` | Demo mode: enrol visitors on the spot, character art from sketch-service (see Demo mode) | disabled |
 
-Only `slideshow-server` starts on boot. The other two are installed ready to
+Only `slideshow-server` starts on boot. The others are installed ready to
 go and turned on deliberately.
 
 `scripts/switch-mode.sh` wraps the whole lifecycle:
@@ -186,7 +187,8 @@ go and turned on deliberately.
 scripts/switch-mode.sh server        # start server mode (stops the others)
 scripts/switch-mode.sh diagnostic    # start offline mode
 scripts/switch-mode.sh only          # start the display alone
-scripts/switch-mode.sh stop          # stop all three, release camera + display
+scripts/switch-mode.sh demo          # start demo mode
+scripts/switch-mode.sh stop          # stop all modes, release camera + display
 scripts/switch-mode.sh status        # what is running, and what starts on boot
 scripts/switch-mode.sh logs          # follow the running unit's log
 scripts/switch-mode.sh logs diagnostic
@@ -203,9 +205,10 @@ UNIT                           ACTIVE     ON-BOOT
 slideshow-server.service       active     enabled
 slideshow-diagnostic.service   inactive   disabled
 slideshow-only.service         inactive   disabled
+slideshow-demo.service         inactive   disabled
 ```
 
-`enable` switches which mode owns boot: it disables the other two first, so
+`enable` switches which mode owns boot: it disables the others first, so
 they can never race for the camera at startup.
 
 Underneath it is ordinary systemd, if you prefer it directly:
@@ -339,6 +342,7 @@ next frame.
 
 ```bash
 python main.py --service all --demo            # or demo_mode: true in config.yaml
+scripts/switch-mode.sh demo                    # same, as the slideshow-demo service
 ```
 
 ### Composed on the Pi, or pre-composed
