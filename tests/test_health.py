@@ -117,6 +117,18 @@ def _scene_tree(root, counts, config=None):
         (scene_dir / "scenes_config.json").write_text(
             json.dumps(config if config is not None else {"1": {}})
         )
+    # Character scenes: configs under base_scenes, images (by stem) in stock_images.
+    stock = root / health.CHARACTER_IMAGES_DIR
+    stock.mkdir(parents=True, exist_ok=True)
+    for i in range(counts.get("character_single", 1)):
+        (stock / f"c{i + 1}.png").write_bytes(b"x")
+    for name in health.CHARACTER_CONFIGS:
+        scene_dir = root / "base_scenes" / name
+        scene_dir.mkdir(parents=True)
+        n = counts.get(name, 1)
+        (scene_dir / "scenes_config.json").write_text(
+            json.dumps({f"c{i + 1}": {"character": f"M0{i + 1}"} for i in range(n)})
+        )
 
 
 def test_scenes_check_fails_when_the_tree_is_absent(tmp_path, monkeypatch):
@@ -129,7 +141,7 @@ def test_scenes_check_fails_when_no_art_at_all(tmp_path, monkeypatch):
     """The state a fresh clone lands in once the images are untracked — the
     kiosk runs but composes nothing, which is exactly what must not pass."""
     monkeypatch.setattr(health, "DATA_DIR", tmp_path)
-    _scene_tree(tmp_path, dict.fromkeys(health.SCENE_DIRS, 0))
+    _scene_tree(tmp_path, dict.fromkeys(health.SCENE_DIRS + health.CHARACTER_CONFIGS, 0))
 
     result = health.check_scenes()
 
@@ -139,12 +151,33 @@ def test_scenes_check_fails_when_no_art_at_all(tmp_path, monkeypatch):
 
 def test_scenes_check_fails_when_one_directory_is_empty(tmp_path, monkeypatch):
     monkeypatch.setattr(health, "DATA_DIR", tmp_path)
-    _scene_tree(tmp_path, {"fru_duo": 0})
+    _scene_tree(tmp_path, {"sau_duo": 0})
 
     result = health.check_scenes()
 
     assert result.status == FAIL
-    assert "fru_duo" in result.detail
+    assert "sau_duo" in result.detail
+
+
+def test_scenes_check_passes_without_fru_art(tmp_path, monkeypatch):
+    """FRU is off by default on the server: a unit with no FRU scene art is healthy."""
+    monkeypatch.setattr(health, "DATA_DIR", tmp_path)
+    _scene_tree(tmp_path, {"fru_single": 0, "fru_duo": 0})
+
+    result = health.check_scenes()
+
+    assert result.status == OK, result.detail
+    assert "fru_single 0" in result.detail
+
+
+def test_scenes_check_fails_without_character_scenes(tmp_path, monkeypatch):
+    monkeypatch.setattr(health, "DATA_DIR", tmp_path)
+    _scene_tree(tmp_path, {"character_single": 0})
+
+    result = health.check_scenes()
+
+    assert result.status == FAIL
+    assert "character_single" in result.detail
 
 
 def test_scenes_check_warns_when_a_config_key_has_no_image(tmp_path, monkeypatch):
@@ -156,7 +189,7 @@ def test_scenes_check_warns_when_a_config_key_has_no_image(tmp_path, monkeypatch
     result = health.check_scenes()
 
     assert result.status == WARN
-    assert "4 config key(s) have no image" in result.detail
+    assert "4 config key(s) have no image" in result.detail   # the 4 SAU/FRU dirs
 
 
 def test_scenes_check_passes_on_a_complete_tree(tmp_path, monkeypatch):

@@ -166,6 +166,15 @@ def test_wrong_scene_size_is_refused(tmp_path):
         place_character(scene, art, _item("M01", None, size=(SCENE_W + 2, SCENE_H))["geometry"])
 
 
+def test_uniformly_scaled_scene_scales_the_crop_box(tmp_path):
+    """A display asset at 2x the registry's scene size still gets the art, at 2x the box."""
+    scene = np.full((SCENE_H * 2, SCENE_W * 2, 4), GREY, np.uint8)
+    art = cv2.imread(str(_art(tmp_path / "a.webp", RED)), cv2.IMREAD_UNCHANGED)
+    assert place_character(scene, art, _item("M01", None)["geometry"])
+    assert np.allclose(_mean_in(scene[..., :3], [2 * v for v in BOX_1]), RED, atol=6)
+    assert np.allclose(_mean_in(scene[..., :3], [170, 10, 230, 60]), GREY, atol=1)   # nothing outside the box
+
+
 # ─────────────────────────────────────────────────────────────────────────
 # Single
 # ─────────────────────────────────────────────────────────────────────────

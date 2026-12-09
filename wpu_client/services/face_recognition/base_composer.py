@@ -949,15 +949,21 @@ def place_character(scene_bgra: np.ndarray, art_bgra: np.ndarray, geometry: dict
     """Resize the art to its crop box and alpha-blend it there.
 
     The cv2 form of the server's own compose (sketch-service
-    character_postprocess.compose: Lanczos colour, bilinear alpha). A scene of
-    another size than the one the art was drawn for is a registry/scene
-    mismatch: raise rather than place it somewhere wrong.
+    character_postprocess.compose: Lanczos colour, bilinear alpha). A scene that
+    is a uniformly scaled copy of the one the art was drawn for (same aspect
+    within 1%, e.g. a higher-resolution display asset) gets the crop box scaled
+    with it; any other size is a registry/scene mismatch: raise rather than
+    place it somewhere wrong.
     """
     sh, sw = scene_bgra.shape[:2]
     size = geometry.get("scene_size")
+    box = [float(v) for v in geometry["crop_box"]]
     if size is not None and (int(size[0]), int(size[1])) != (sw, sh):
-        raise ValueError(f"scene is {sw}x{sh}, art was drawn for {size[0]}x{size[1]}")
-    x0, y0, x1, y1 = (int(v) for v in geometry["crop_box"])
+        fx, fy = sw / float(size[0]), sh / float(size[1])
+        if abs(fx - fy) > 0.01 * max(fx, fy):
+            raise ValueError(f"scene is {sw}x{sh}, art was drawn for {size[0]}x{size[1]}")
+        box = [box[0] * fx, box[1] * fy, box[2] * fx, box[3] * fy]
+    x0, y0, x1, y1 = (int(round(v)) for v in box)
     w, h = x1 - x0, y1 - y0
     if w <= 0 or h <= 0:
         raise ValueError(f"empty crop_box {geometry['crop_box']}")

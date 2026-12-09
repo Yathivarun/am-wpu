@@ -14,7 +14,7 @@ camera ──► YuNet detect ──► MobileFaceNet embed (512-D)
                         server /identify  (or local gallery
                                      │     in diagnostic mode)
                                      ▼
-                        fetch SAU + FRU cutouts
+                fetch SAU cutout + character art (+ FRU cutout if sent)
                                      │
                                      ▼
                     compose onto data/base_scenes/ backgrounds
@@ -141,7 +141,7 @@ wpu-client v1.2.0 — pre-flight — kiosk-07 — base mode
   system   OK    picamera2 + gtk4 import
   models   OK    3/3 present (45 MB)
   config   OK    host=10.0.0.5:8000 model=mobilenet scale_mode=fill
-  scenes   OK    sau_single 6, sau_duo 4, fru_single 9, fru_duo 4
+  scenes   OK    sau_single 6, sau_duo 4, fru_single 9, fru_duo 4, character_single 9, character_duo 4
   server   FAIL  10.0.0.5:8000 unreachable (ConnectError: ...)
   camera   OK    imx708 claimable
   identity OK    pi-100000003d1f9d2a (from /proc/cpuinfo serial)
@@ -375,8 +375,17 @@ Backgrounds and their placement configs live in `data/base_scenes/`:
 |---|---|
 | `sau_single/` | one body |
 | `sau_duo/` | two bodies |
-| `fru_single/` | one face |
-| `fru_duo/` | two faces |
+| `fru_single/` | one face (optional: FRU sketch is off on the server by default) |
+| `fru_duo/` | two faces (optional) |
+| `character_single/` | one character art (config only; images in `data/stock_images/`) |
+| `character_duo/` | two character arts (optional) |
+
+The unit composes whatever the server sends for a person: SAU, character art, and an
+FRU cutout only when the server produced one. Nothing on the unit has to be switched
+when the server turns a pipeline on or off. `health` requires the SAU and
+`character_single` scenes and only reports the others. Character art is placed from
+the geometry the server sends with it; a scene that is a uniformly scaled copy of the
+registry's scene is placed at the scaled box, any other size is skipped.
 
 Each directory has numbered image files and a `scenes_config.json` whose keys
 are the image filename stems. After adding, removing or renaming a background,

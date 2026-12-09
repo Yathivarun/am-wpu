@@ -66,7 +66,16 @@ REQUIRED_MODULES = (
     ("psutil", "psutil"),
 )
 
-SCENE_DIRS = ("sau_single", "sau_duo", "fru_single", "fru_duo")
+# Production composes full body (SAU) and character slides; the FRU face sketch is off
+# on the server by default, so its scene art is optional: reported, never required. The
+# unit composes whatever art the server sends, so no flag here has to follow the server.
+REQUIRED_SCENE_DIRS = ("sau_single", "sau_duo")
+OPTIONAL_SCENE_DIRS = ("fru_single", "fru_duo")
+SCENE_DIRS = REQUIRED_SCENE_DIRS + OPTIONAL_SCENE_DIRS
+# Character scenes: configs here, images in data/stock_images (keys are image stems).
+CHARACTER_CONFIGS = ("character_single", "character_duo")
+CHARACTER_REQUIRED = "character_single"
+CHARACTER_IMAGES_DIR = "stock_images"
 IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp")
 
 LOG_DIR = Path("/var/log/wpu-client")
@@ -209,9 +218,19 @@ def check_config(settings, config_path: Path) -> Result:
     return Result("config", OK, summary)
 
 
+def _images_in(scene_dir: Path) -> list[Path]:
+    if not scene_dir.is_dir():
+        return []
+    return [p for p in scene_dir.iterdir() if p.suffix.lower() in IMAGE_SUFFIXES]
+
+
 def check_scenes() -> Result:
     """Scene art is what composition draws onto. Without it a recognised
-    visitor composes nothing and silently falls back."""
+    visitor composes nothing and silently falls back.
+
+    Required: SAU single and duo art, and the character_single scenes. FRU art
+    and character_duo are reported but optional (the FRU face sketch is off by
+    default on the server)."""
     scenes_root = DATA_DIR / "base_scenes"
     if not scenes_root.is_dir():
         return Result("scenes", FAIL, f"{scenes_root} does not exist")
@@ -219,12 +238,9 @@ def check_scenes() -> Result:
     counts, empty, unmatched = [], [], 0
     for name in SCENE_DIRS:
         scene_dir = scenes_root / name
-        images = [
-            p for p in scene_dir.iterdir()
-            if scene_dir.is_dir() and p.suffix.lower() in IMAGE_SUFFIXES
-        ] if scene_dir.is_dir() else []
+        images = _images_in(scene_dir)
         counts.append(f"{name} {len(images)}")
-        if not images:
+        if not images and name in REQUIRED_SCENE_DIRS:
             empty.append(name)
 
         config_path = scene_dir / "scenes_config.json"
@@ -233,11 +249,31 @@ def check_scenes() -> Result:
                 with open(config_path) as f:
                     config = json.load(f)
                 stems = {p.stem for p in images}
-                unmatched += len([k for k in config if k not in stems])
+                if images:
+                    unmatched += len([k for k in config if k not in stems])
             except (OSError, ValueError):
                 return Result("scenes", FAIL, f"unreadable {config_path}")
 
-    if len(empty) == len(SCENE_DIRS):
+    stock = {p.stem for p in _images_in(DATA_DIR / CHARACTER_IMAGES_DIR)}
+    for name in CHARACTER_CONFIGS:
+        config_path = scenes_root / name / "scenes_config.json"
+        if not config_path.is_file():
+            counts.append(f"{name} 0")
+            if name == CHARACTER_REQUIRED:
+                empty.append(name)
+            continue
+        try:
+            with open(config_path) as f:
+                config = json.load(f)
+        except (OSError, ValueError):
+            return Result("scenes", FAIL, f"unreadable {config_path}")
+        found = [k for k in config if k in stock]
+        counts.append(f"{name} {len(found)}")
+        unmatched += len(config) - len(found)
+        if not found and name == CHARACTER_REQUIRED:
+            empty.append(name)
+
+    if len(empty) == len(REQUIRED_SCENE_DIRS) + 1:
         return Result("scenes", FAIL, "no scene art at all — nothing can be composed")
     if empty:
         return Result("scenes", FAIL, f"no art in: {', '.join(empty)}")
@@ -270,19 +306,21 @@ def check_gallery(settings) -> Result:
             f"seed with scripts/seed_face.py",
         )
 
+    # The SAU cutout is what a person needs; an FRU cutout is optional (FRU is off
+    # by default on the server).
     incomplete = []
     for entry in gallery.entries():
         cutouts = resolve_local_cutouts(entry.sketch_dir, entry.meta)
-        have = [k for k in ("sau", "fru") if cutouts[k]]
-        if len(have) < 2:
+        if not cutouts["sau"]:
+            have = [k for k in ("sau", "fru") if cutouts[k]]
             incomplete.append(f"{entry.slug}({'+'.join(have) or 'none'})")
 
     if incomplete:
         return Result(
             "gallery", WARN,
-            f"{loaded} person(s), incomplete cutouts: {', '.join(incomplete)}",
+            f"{loaded} person(s), no SAU cutout: {', '.join(incomplete)}",
         )
-    return Result("gallery", OK, f"{loaded} person(s), all with sau+fru cutouts")
+    return Result("gallery", OK, f"{loaded} person(s), all with a SAU cutout")
 
 
 def check_server(settings) -> Result:
