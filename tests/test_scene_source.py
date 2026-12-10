@@ -54,7 +54,7 @@ class World:
         (d / "sau_scene_1.jpg").write_bytes(b"s")
         return [d / "sau_scene_1.jpg"]
 
-    def compose_single_body(self, sau, scenes_dir, cfg, out, height_cm=None):
+    def compose_single_body(self, sau, scenes_dir, cfg, out, height_cm=None, poses=None):
         self.composed += 1
         if sau:
             Path(out).mkdir(parents=True, exist_ok=True)

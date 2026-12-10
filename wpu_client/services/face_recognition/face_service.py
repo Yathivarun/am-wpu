@@ -33,6 +33,7 @@ from wpu_client.services.face_recognition.asset_fetcher import (
     link_precomposed_into,
     link_videos_into,
     load_cached_character_art,
+    load_cached_sau_poses,
     touch,
 )
 from wpu_client.services.face_recognition.base_composer import (
@@ -169,7 +170,8 @@ def _has_composed_slides(display_dir: Path) -> bool:
 
 def _cutouts_of(assets: dict) -> dict:
     """The compose inputs out of a fetch_person_assets result."""
-    return {"sau": assets["sau"], "fru": assets["fru"], "characters": assets.get("characters") or []}
+    return {"sau": assets["sau"], "fru": assets["fru"], "characters": assets.get("characters") or [],
+            "sau_poses": assets.get("sau_poses") or {}}
 
 
 def _composed_inputs_changed(changed: set) -> bool:
@@ -1256,6 +1258,7 @@ class FaceRecognitionService(ServiceBase):
             path = raw_dir / name
             cutouts[key] = path if path.exists() else None
         cutouts["characters"] = load_cached_character_art(raw_dir)
+        cutouts["sau_poses"] = load_cached_sau_poses(raw_dir)
         return cutouts
 
     def _cutouts_are_newer_than(self, cutouts: dict, display_dir: Path) -> bool:
@@ -1345,7 +1348,7 @@ class FaceRecognitionService(ServiceBase):
                             self._invalidate_duo_caches_for(registration_id)
                     compose_single_body(
                         cutouts["sau"], SAU_SINGLE_DIR, SAU_SINGLE_CONFIG_PATH, display_dir,
-                        height_cm=height_cm,
+                        height_cm=height_cm, poses=cutouts.get("sau_poses"),
                     )
                     compose_single_face(
                         self._yunet_detector, cutouts["fru"], gender,
@@ -1467,11 +1470,13 @@ class FaceRecognitionService(ServiceBase):
 
         output_dir = self._duo_assets_root / f"{id_a}__{id_b}" / DISPLAY_DIR_NAME
 
-        if cutouts_a["sau"] and cutouts_b["sau"]:
+        if (cutouts_a["sau"] or cutouts_a.get("sau_poses")) and (
+                cutouts_b["sau"] or cutouts_b.get("sau_poses")):
             compose_duo_body(
                 cutouts_a["sau"], cutouts_b["sau"],
                 SAU_DUO_DIR, SAU_DUO_CONFIG_PATH, output_dir,
                 height_a=entry_a.get("height_cm"), height_b=entry_b.get("height_cm"),
+                poses_a=cutouts_a.get("sau_poses"), poses_b=cutouts_b.get("sau_poses"),
             )
         if cutouts_a["fru"] and cutouts_b["fru"]:
             compose_duo_face(

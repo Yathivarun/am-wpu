@@ -9,6 +9,8 @@ half.
 
 Layout per person (assets_dir = data/base_assets/<registration_id>/):
     raw/            sau.png, fru.png, video_1.mov, ...  (whichever fetched)
+                    sau_pose_<pose>.png for every SAU pose after the first
+                    (the first pose is sau.png)
                     chr_<character_id>.webp + characters.json (character art
                     and the geometry the server sent with each)
     manifest.json   per-asset fetch state
@@ -65,6 +67,10 @@ DISPLAY_DIR_NAME = "display"
 # Local filenames the fetched cutouts are stored under, independent of
 # whatever the server happens to call them (those are configurable).
 SAU_LOCAL_NAME = "sau.png"
+# Further SAU poses: sau_pose_<pose>.png; the first pose stays sau.png.
+SAU_POSE_PREFIX = "sau_pose_"
+SAU_POSES_INDEX = "sau_poses.json"  # [[pose, local file name], ...] in capture order
+_POSE_NAME = re.compile(r"^[a-z0-9_-]{1,32}$")
 FRU_LOCAL_NAME = "fru.png"
 
 # Videos are stored locally as video_<n><suffix>. The suffix is taken from the
@@ -163,7 +169,7 @@ def _fetch_cutout_urls(
     they are unambiguous, and a registration with only one of the two cutouts
     yields a one-entry `signed_urls` that position alone can't disambiguate.
     """
-    urls: dict = {"sau": None, "fru": None, "characters": None}
+    urls: dict = {"sau": None, "fru": None, "characters": None, "sau_poses": None}
     if not endpoint:
         return urls
 
@@ -173,6 +179,7 @@ def _fetch_cutout_urls(
 
     art = data.get("character_art")
     urls["characters"] = art if isinstance(art, list) else None
+    urls["sau_poses"] = _sau_pose_items(data.get("sau_poses"))
     urls["sau"] = _str_or_none(data.get("sau_signed_url"))
     urls["fru"] = _str_or_none(data.get("fru_signed_url"))
     if urls["sau"] and urls["fru"]:
@@ -182,6 +189,103 @@ def _fetch_cutout_urls(
     urls["sau"] = urls["sau"] or _match_url(listed, sau_filename)
     urls["fru"] = urls["fru"] or _match_url(listed, fru_filename)
     return urls
+
+
+def _sau_pose_items(listing) -> list[tuple[str, str]] | None:
+    """Valid (pose, url) entries of the server's `sau_poses`, in its order; None
+    when the server sent no such field (an older server).
+
+    The pose name becomes part of a filename, so it is held to a safe pattern;
+    an entry that fails it, or repeats a pose, is skipped.
+    """
+    if not isinstance(listing, list):
+        return None
+    items, seen = [], set()
+    for entry in listing:
+        if not isinstance(entry, dict):
+            continue
+        pose, url = entry.get("pose"), _str_or_none(entry.get("signed_url"))
+        if not isinstance(pose, str) or not _POSE_NAME.match(pose) or not url or pose in seen:
+            logger.warning(f"Skipping unusable sau_poses entry: {entry!r}")
+            continue
+        seen.add(pose)
+        items.append((pose, url))
+    return items
+
+
+def _fetch_sau_poses(
+    http_client: HTTPClient,
+    items: list[tuple[str, str]] | None,
+    sau_path: Path | None,
+    sau_url: str | None,
+    raw_dir: Path,
+    manifest: dict,
+    changed: set,
+) -> dict:
+    """Download every SAU pose; returns {pose: Path} in capture order.
+
+    The pose served as `sau_signed_url` is the sau.png already fetched; the
+    others go to sau_pose_<pose>.png. With no `sau_poses` (an older server) the
+    one cutout is pose1. Pose files the server no longer lists are removed.
+    """
+    if items is None:
+        items = [("pose1", sau_url)] if sau_path else []
+    poses: dict = {}
+    keep: set[str] = set()
+    for pose, url in items:
+        if url == sau_url and sau_path is not None:
+            poses[pose] = sau_path
+            continue
+        local_name = f"{SAU_POSE_PREFIX}{pose}.png"
+        keep.add(local_name)
+        path, was_changed = _fetch_one(
+            http_client, url, local_name, raw_dir, manifest, f"{SAU_POSE_PREFIX}{pose}",
+        )
+        if path is not None:
+            poses[pose] = path
+        if was_changed:
+            changed.add(f"{SAU_POSE_PREFIX}{pose}")
+    if raw_dir.is_dir():
+        for stale in raw_dir.glob(f"{SAU_POSE_PREFIX}*.png"):
+            if stale.name in keep:
+                continue
+            try:
+                stale.unlink()
+                logger.info(f"Removed superseded SAU pose {stale.name}")
+                changed.add(stale.stem)
+            except OSError as e:
+                logger.warning(f"Could not remove superseded SAU pose {stale}: {e}")
+                continue
+            manifest.pop(stale.stem, None)
+    try:
+        if poses:
+            raw_dir.mkdir(parents=True, exist_ok=True)
+            tmp = raw_dir / f".{SAU_POSES_INDEX}.tmp"
+            tmp.write_text(json.dumps([[p, path.name] for p, path in poses.items()]))
+            os.replace(tmp, raw_dir / SAU_POSES_INDEX)
+        else:
+            (raw_dir / SAU_POSES_INDEX).unlink(missing_ok=True)
+    except OSError as e:
+        logger.warning(f"Could not record SAU poses in {raw_dir}: {e}")
+    return poses
+
+
+def load_cached_sau_poses(raw_dir: Path) -> dict:
+    """{pose: Path} of the SAU poses last fetched into raw_dir, capture order;
+    {} when none were recorded (the caller then treats sau.png as pose1)."""
+    try:
+        listing = json.loads((raw_dir / SAU_POSES_INDEX).read_text())
+    except (OSError, ValueError):
+        return {}
+    poses = {}
+    for entry in listing if isinstance(listing, list) else []:
+        if (isinstance(entry, list) and len(entry) == 2
+                and all(isinstance(x, str) for x in entry) and _POSE_NAME.match(entry[0])
+                and entry[1] in (SAU_LOCAL_NAME, f"{SAU_POSE_PREFIX}{entry[0]}.png")):
+            path = raw_dir / entry[1]
+            if path.exists():
+                poses[entry[0]] = path
+    return poses
 
 
 def _fetch_video_urls(
@@ -491,10 +595,14 @@ def fetch_person_assets(
             "fru": Path | None,
             "videos": list[Path],
             "characters": list[dict],  # {"character_id", "path", "geometry"}
+            "sau_poses": dict[str, Path],  # every SAU pose, capture order
             "changed": set[str],   # asset keys whose bytes were just refreshed
         }
     """
-    result: dict = {"sau": None, "fru": None, "videos": [], "characters": [], "changed": set()}
+    result: dict = {
+        "sau": None, "fru": None, "videos": [], "characters": [], "sau_poses": {},
+        "changed": set(),
+    }
     try:
         raw_dir = assets_dir / RAW_DIR_NAME
         manifest_path = assets_dir / MANIFEST_NAME
@@ -517,6 +625,10 @@ def fetch_person_assets(
                     result["changed"].add(key)
             result["characters"] = _fetch_character_art(
                 http_client, cutout_urls.get("characters"), raw_dir, manifest, result["changed"],
+            )
+            result["sau_poses"] = _fetch_sau_poses(
+                http_client, cutout_urls.get("sau_poses"), result["sau"], cutout_urls["sau"],
+                raw_dir, manifest, result["changed"],
             )
 
         keep_video_names = set()
@@ -553,7 +665,8 @@ def fetch_person_assets(
 
     logger.info(
         f"Assets for {registration_id}: sau={'y' if result['sau'] else 'n'} "
-        f"fru={'y' if result['fru'] else 'n'} characters={len(result['characters'])} "
+        f"fru={'y' if result['fru'] else 'n'} sau_poses={len(result['sau_poses'])} "
+        f"characters={len(result['characters'])} "
         f"videos={len(result['videos'])} "
         f"changed={sorted(result['changed']) or 'none'}"
     )

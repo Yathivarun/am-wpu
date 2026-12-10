@@ -46,16 +46,24 @@ figure of their gender, so either person can stand on either side.
 Scene assets (supplied separately — code must not assume they exist):
     data/base_scenes/
         sau_single/  scenes_config.json  {"<id>": {"scale": f, "anchor": [x, y],
-                                                   "height_cm": f?}}
+                                                   "height_cm": f?, "pose": p?}}
         sau_duo/     scenes_config.json  {"<id>": {"scale_1": f, "anchor_1": [x, y],
                                                    "scale_2": f, "anchor_2": [x, y],
-                                                   "height_cm": f?}}
+                                                   "height_cm": f?,
+                                                   "pose_1": p?, "pose_2": p?}}
         fru_single/  scenes_config.json  {"<id>": {"gender": [...],
                                                    "face_anchor": {...}}}
         fru_duo/     scenes_config.json  {"<id>": {"gender": [...],
                                                    "face_anchor_1": {...},
                                                    "face_anchor_2": {...}}}
         <id>.png     scene backgrounds, filename stem == json key
+
+SAU poses: the server sketches every pose the visitor was captured in (pose1,
+pose2, pose3). A body scene's `pose` ("pose2", or a list) picks which poses it
+is composed with; without it the scene is composed with every pose, one slide
+each. A duo scene takes `pose_1` / `pose_2` per figure; without them each
+visitor appears in the same pose on both sides (pose1 with pose1, ...). A
+visitor with one cutout (an older registration) gets the same slides as before.
 
 `height_cm` on a body scene is the reference height its `scale` was
 calibrated for (default 170); `face_anchor` may carry `target_head_height`.
@@ -650,6 +658,40 @@ def _height_stamp(*heights) -> dict:
     return {"height_cm": [_valid_height(h) for h in heights]}
 
 
+def _body_cutouts(sau_path: Path | None, poses: dict | None) -> list[tuple[str, Cutout]]:
+    """This person's readable body cutouts in capture order, as (pose, cutout).
+
+    `poses` maps pose name -> cutout path (the server's sau_poses); without it
+    the one `sau_path` is pose1.
+    """
+    items = list((poses or {}).items()) or ([("pose1", sau_path)] if sau_path else [])
+    out = []
+    for name, path in items:
+        cutout = load_cutout(Path(path), "sau") if path else None
+        if cutout is not None:
+            out.append((str(name), cutout))
+        else:
+            logger.info(f"Body compose: no readable cutout for {name}")
+    return out
+
+
+def _wanted_poses(meta: dict, key: str) -> list[str] | None:
+    """A scene's pose choice: None (any pose) or the listed pose names."""
+    value = meta.get(key)
+    if value is None:
+        return None
+    return [str(v) for v in value] if isinstance(value, list) else [str(value)]
+
+
+def _body_slide_name(scene_id: str, multi: bool, *poses: str) -> str:
+    """sau_scene_<id> for a one-pose visitor (unchanged); with several poses,
+    sau_scene_<id>_<pose> (duo: _<pose a> when both match, else _<a>_<b>)."""
+    if not multi:
+        return f"{BODY_PREFIX}{scene_id}"
+    tag = poses[0] if len(set(poses)) == 1 else "_".join(poses)
+    return f"{BODY_PREFIX}{scene_id}_{tag}"
+
+
 # ─────────────────────────────────────────────────────────────────────────
 # Entry points
 # ─────────────────────────────────────────────────────────────────────────
@@ -661,23 +703,32 @@ def compose_single_body(
     scenes_config_path: Path,
     output_dir: Path,
     height_cm: float | None = None,
+    poses: dict | None = None,
 ) -> str | None:
-    """Compose one person's body cutout onto every sau_single scene.
+    """Compose one person's body cutouts onto every sau_single scene.
+
+    `poses` (pose name -> cutout path) gives every captured pose; each scene
+    is composed with the poses its `pose` names, or with all of them, one
+    slide per pose. Without it `sau_path` is the one pose.
 
     `height_cm` is the visitor's real height; None (or implausible) renders
     them at each scene's reference height. No gender filtering — the server's
     own body crops config has none, so this ports what actually exists rather
     than inventing a rule.
     """
+    pose_names = list(poses) if poses else ["pose1"]
     stamp = _height_stamp(height_cm)
+    if len(pose_names) > 1:
+        stamp["poses"] = pose_names
     if _cache_hit(output_dir, BODY_PREFIX, stamp):
         logger.info(f"Base body cache hit on disk: {output_dir}")
         return str(output_dir)
 
-    cutout = load_cutout(sau_path, "sau")
-    if cutout is None:
+    cutouts = _body_cutouts(sau_path, poses)
+    if not cutouts:
         logger.info("Base body compose: no readable SAU cutout available")
         return None
+    multi = len(pose_names) > 1
 
     scenes_config = _load_scenes_config(scenes_config_path)
     if not scenes_config:
@@ -685,17 +736,22 @@ def compose_single_body(
 
     written: list[str] = []
     for scene_id, meta in scenes_config.items():
+        wanted = _wanted_poses(meta, "pose")
+        chosen = [(n, c) for n, c in cutouts if wanted is None or n in wanted]
+        if not chosen:
+            continue
         scene_file = find_scene_file(scenes_dir, scene_id)
         if scene_file is None:
             continue
-        scene = load_alpha_bgra(scene_file)
-        if scene is None:
-            continue
-        if not place_body(scene, cutout, meta.get("scale", 1.0), meta.get("anchor", (0, 0)),
-                          height_cm, meta.get("height_cm")):
-            continue
-        if _write_scene(scene, output_dir, f"{BODY_PREFIX}{scene_id}"):
-            written.append(scene_label(scene_id, meta))
+        for pose, cutout in chosen:
+            scene = load_alpha_bgra(scene_file)
+            if scene is None:
+                break
+            if not place_body(scene, cutout, meta.get("scale", 1.0), meta.get("anchor", (0, 0)),
+                              height_cm, meta.get("height_cm")):
+                continue
+            if _write_scene(scene, output_dir, _body_slide_name(scene_id, multi, pose)):
+                written.append(scene_label(scene_id, meta) + (f" [{pose}]" if multi else ""))
 
     if not written:
         logger.warning("Base body compose: no scenes produced any output")
@@ -777,6 +833,8 @@ def compose_duo_body(
     output_dir: Path,
     height_a: float | None = None,
     height_b: float | None = None,
+    poses_a: dict | None = None,
+    poses_b: dict | None = None,
 ) -> str | None:
     """Compose two people's body cutouts onto every sau_duo scene.
 
@@ -784,17 +842,26 @@ def compose_duo_body(
     using scale_1/anchor_1 and scale_2/anchor_2 onto one shared scene copy,
     each at their own height. No gender filter, for the same reason as the
     single-body path.
+
+    Poses: `pose_1` / `pose_2` on a scene pick each figure's pose(s); a scene
+    without either shows both visitors in the same pose, one slide per pose
+    they both have (falling back to their first poses if they share none).
     """
+    names_a = list(poses_a) if poses_a else ["pose1"]
+    names_b = list(poses_b) if poses_b else ["pose1"]
     stamp = _height_stamp(height_a, height_b)
+    if len(names_a) > 1 or len(names_b) > 1:
+        stamp["poses"] = [names_a, names_b]
     if _cache_hit(output_dir, BODY_PREFIX, stamp):
         logger.info(f"Base duo body cache hit on disk: {output_dir}")
         return str(output_dir)
 
-    cutout_a = load_cutout(sau_a, "sau")
-    cutout_b = load_cutout(sau_b, "sau")
-    if cutout_a is None or cutout_b is None:
+    cutouts_a = dict(_body_cutouts(sau_a, poses_a))
+    cutouts_b = dict(_body_cutouts(sau_b, poses_b))
+    if not cutouts_a or not cutouts_b:
         logger.info("Base duo body compose: both readable SAU cutouts are required")
         return None
+    multi = len(names_a) > 1 or len(names_b) > 1
 
     scenes_config = _load_scenes_config(scenes_config_path)
     if not scenes_config:
@@ -802,26 +869,43 @@ def compose_duo_body(
 
     written: list[str] = []
     for scene_id, meta in scenes_config.items():
+        want_a = _wanted_poses(meta, "pose_1")
+        want_b = _wanted_poses(meta, "pose_2")
+        if want_a is None and want_b is None:
+            pairs = [(p, p) for p in cutouts_a if p in cutouts_b]
+            if not pairs:
+                pairs = [(next(iter(cutouts_a)), next(iter(cutouts_b)))]
+        else:
+            pairs = [
+                (pa, pb)
+                for pa in (want_a or list(cutouts_a)) if pa in cutouts_a
+                for pb in (want_b or list(cutouts_b)) if pb in cutouts_b
+            ]
+        if not pairs:
+            continue
         scene_file = find_scene_file(scenes_dir, scene_id)
         if scene_file is None:
             continue
-        scene = load_alpha_bgra(scene_file)
-        if scene is None:
-            continue
+        for pose_a, pose_b in pairs:
+            scene = load_alpha_bgra(scene_file)
+            if scene is None:
+                break
 
-        ref = meta.get("height_cm")
-        placed_a = place_body(scene, cutout_a, meta.get("scale_1", 1.0),
-                              meta.get("anchor_1", (0, 0)), height_a, ref)
-        placed_b = place_body(scene, cutout_b, meta.get("scale_2", 1.0),
-                              meta.get("anchor_2", (0, 0)), height_b, ref)
-        # A duo slide showing only one of the pair would misrepresent the
-        # scene — skip it and let the caller fall back to single display.
-        if not (placed_a and placed_b):
-            logger.debug(f"Base duo body: scene {scene_id} could not place both people")
-            continue
+            ref = meta.get("height_cm")
+            placed_a = place_body(scene, cutouts_a[pose_a], meta.get("scale_1", 1.0),
+                                  meta.get("anchor_1", (0, 0)), height_a, ref)
+            placed_b = place_body(scene, cutouts_b[pose_b], meta.get("scale_2", 1.0),
+                                  meta.get("anchor_2", (0, 0)), height_b, ref)
+            # A duo slide showing only one of the pair would misrepresent the
+            # scene — skip it and let the caller fall back to single display.
+            if not (placed_a and placed_b):
+                logger.debug(f"Base duo body: scene {scene_id} could not place both people")
+                continue
 
-        if _write_scene(scene, output_dir, f"{BODY_PREFIX}{scene_id}"):
-            written.append(scene_label(scene_id, meta))
+            name = _body_slide_name(scene_id, multi, pose_a, pose_b)
+            if _write_scene(scene, output_dir, name):
+                label = scene_label(scene_id, meta)
+                written.append(label + (f" [{pose_a}+{pose_b}]" if multi else ""))
 
     if not written:
         logger.warning("Base duo body compose: no scenes produced any output")
