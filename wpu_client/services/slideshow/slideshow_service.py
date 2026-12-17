@@ -331,6 +331,9 @@ class SlideshowService(ServiceBase):
         self._overlay_text: Optional[str] = None
         self._overlay_hide_time: float = 0
         self._overlay_lock = threading.Lock()
+        # Demo mode: large centred text telling the visitor what the enrolment is doing.
+        self._banner_text: Optional[str] = None
+        self._banner_hide_time: float = 0
 
         # Mode tracking
         self._mode: str = "stock"  # "stock" or "visitor"
@@ -344,6 +347,24 @@ class SlideshowService(ServiceBase):
         event_bus.subscribe("faces.recognized", self._on_faces_recognized)
         event_bus.subscribe("person.detected", self._on_person_detected)
         event_bus.subscribe("person.left", self._on_person_left)
+        event_bus.subscribe("demo.status", self._on_demo_status)
+
+    def _on_demo_status(self, event: Event) -> None:
+        """demo.status {state, text, seconds}: show `text` for `seconds` (empty text hides it)."""
+        data = event.data or {}
+        text = str(data.get("text") or "").strip()
+        with self._overlay_lock:
+            self._banner_text = text or None
+            self._banner_hide_time = time.time() + float(data.get("seconds") or 0)
+        logger.info(f"Demo status: {data.get('state')} — {text!r}")
+
+    def get_banner_text(self) -> Optional[str]:
+        """Current demo banner text, or None once it has expired."""
+        with self._overlay_lock:
+            if self._banner_text and time.time() < self._banner_hide_time:
+                return self._banner_text
+            self._banner_text = None
+            return None
 
     def start(self) -> None:
         """Start the slideshow service."""
@@ -537,6 +558,13 @@ class SlideshowWindow(Gtk.ApplicationWindow):
             border-radius: 5px;
             font-size: 18px;
         }}
+        label.demo-banner {{
+            background-color: rgba(0, 0, 0, 0.78);
+            font-size: 44px;
+            font-weight: bold;
+            padding: 24px 40px;
+            border-radius: 14px;
+        }}
         picture.camera-preview {{
             border: 2px solid rgba(255, 255, 255, 0.6);
             border-radius: 6px;
@@ -554,6 +582,17 @@ class SlideshowWindow(Gtk.ApplicationWindow):
         overlay = Gtk.Overlay()
         overlay.set_child(self.picture)
         overlay.add_overlay(self.preview_box)
+
+        # Demo mode banner: top centre, large, hidden unless an enrolment is under way.
+        self.banner_label = Gtk.Label()
+        self.banner_label.add_css_class("demo-banner")
+        self.banner_label.set_wrap(True)
+        self.banner_label.set_justify(Gtk.Justification.CENTER)
+        self.banner_label.set_halign(Gtk.Align.CENTER)
+        self.banner_label.set_valign(Gtk.Align.START)
+        self.banner_label.set_margin_top(48)
+        self.banner_label.set_visible(False)
+        overlay.add_overlay(self.banner_label)
 
         self.main_box.append(overlay)
         self.set_child(self.main_box)
@@ -888,6 +927,13 @@ class SlideshowWindow(Gtk.ApplicationWindow):
             self.overlay_label.set_visible(True)
         else:
             self.overlay_label.set_visible(False)
+        banner = self.service.get_banner_text()
+        if banner:
+            if self.banner_label.get_label() != banner:
+                self.banner_label.set_label(banner)
+            self.banner_label.set_visible(True)
+        else:
+            self.banner_label.set_visible(False)
         return True  # Keep timer running
     def update_camera_preview(self):
         """Refresh the bottom-left camera preview from the latest captured frame."""

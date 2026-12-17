@@ -152,3 +152,46 @@ def test_service_reads_demo_art_and_skips_duo(tmp_path, posted):
     cut = s._cutouts_for(slug)
     assert [a["character_id"] for a in cut["characters"]] == ["M01"] and cut["sau"] is None
     assert s._build_duo_sketch_dir({}, {}, slug, slug) is None
+
+
+# ── on-screen status for the visitor (2026-12-17) ─────────────────────────────
+
+def test_status_enrolling_then_done(tmp_path, posted):
+    seen = []
+    e = DemoEnroller(_cfg(), str(tmp_path), "mobilenet", on_status=seen.append)
+    e.offer("t1", _frame(), (10, 10, 80, 80), np.ones(512))
+    e.enrol("t1")
+    assert _wait(lambda: seen[-1:] == ["done"])
+    assert seen == ["enrolling", "done"]
+
+
+def test_status_failed_and_a_broken_callback_does_not_break_enrolment(tmp_path, monkeypatch):
+    monkeypatch.setattr(demo_enrol.httpx, "post", lambda *a, **k: _Resp(500, {}))
+    seen = []
+    e = DemoEnroller(_cfg(), str(tmp_path), "mobilenet", on_status=seen.append)
+    e.offer("t1", _frame(), (10, 10, 80, 80), np.ones(512))
+    e.enrol("t1")
+    assert _wait(lambda: seen[-1:] == ["failed"])
+
+    def boom(_state):
+        raise RuntimeError("display gone")
+    e2 = DemoEnroller(_cfg(), str(tmp_path), "mobilenet", on_status=boom)
+    e2.offer("t2", _frame(), (10, 10, 80, 80), np.ones(512))
+    assert e2.enrol("t2")
+    assert _wait(lambda: "t2" not in e2._busy)
+
+
+def test_slideshow_banner_shows_then_expires(monkeypatch):
+    from wpu_client.core.events import Event
+    from wpu_client.services.slideshow import slideshow_service as ss
+    svc = ss.SlideshowService.__new__(ss.SlideshowService)
+    import threading
+    svc._overlay_lock, svc._banner_text, svc._banner_hide_time = threading.Lock(), None, 0
+    now = [1000.0]
+    monkeypatch.setattr(ss.time, "time", lambda: now[0])
+    svc._on_demo_status(Event("demo.status", {"state": "done", "text": "Done!", "seconds": 6}))
+    assert svc.get_banner_text() == "Done!"
+    now[0] += 7
+    assert svc.get_banner_text() is None
+    svc._on_demo_status(Event("demo.status", {"state": "enrolling", "text": "", "seconds": 60}))
+    assert svc.get_banner_text() is None                      # empty text = no banner

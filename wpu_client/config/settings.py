@@ -145,7 +145,7 @@ class FaceRecognitionConfig(BaseModel):
     # art stays on the unit; the master server and MinIO are never used. Single slides
     # only (no duo). See services/face_recognition/demo_enrol.py.
     demo_mode: bool = False
-    demo_service_url: str = "http://192.168.1.11:18090"
+    demo_service_url: str = "http://192.168.1.11:18080"   # the sketch-service (same stack as server mode)
     demo_gallery_dir: str = "data/demo_gallery"
     demo_auto_enrol_s: float = 2.0    # unrecognised face held this long -> enrol; 0 = key only
     demo_enrol_key: str = "e"         # key on the wall display that enrols the face in view
@@ -153,6 +153,11 @@ class FaceRecognitionConfig(BaseModel):
     demo_gender: Optional[Literal["male", "female"]] = None   # None: the service estimates it
     demo_retention_h: float = 24.0    # entries older than this are removed at start
     demo_timeout_s: float = 60.0
+    # On-screen text for the visitor during a demo enrolment (empty string = no banner).
+    demo_text_enrolling: str = "Hold still — we're drawing you as a character…"
+    demo_text_done: str = "Done! Your character art is on the screen now."
+    demo_text_failed: str = "Sorry, that didn't work. Please step back and try again."
+    demo_text_done_s: float = 6.0     # how long the done / failed text stays
 
     capture_store: CaptureStoreConfig = Field(default_factory=CaptureStoreConfig)
 

@@ -18,6 +18,9 @@ when the service stops and once they are older than `demo_retention_h`.
 
 Triggers: automatic (an unrecognised face held for `demo_auto_enrol_s`) and the
 operator's key on the wall display (event "demo.enrol").
+
+The visitor is told what is happening: `on_status(state)` is called with "enrolling" when
+a request starts, then "done" or "failed"; the face service turns it into on-screen text.
 """
 
 import base64
@@ -73,11 +76,13 @@ class DemoEnroller:
     """Collects captures of unrecognised faces and turns them into gallery entries."""
 
     def __init__(self, config, gallery_dir: str, model_name: str,
-                 on_enrolled: Optional[Callable[[str], None]] = None):
+                 on_enrolled: Optional[Callable[[str], None]] = None,
+                 on_status: Optional[Callable[[str], None]] = None):
         self.cfg = config
         self.dir = Path(gallery_dir)
         self.model = model_name
         self.on_enrolled = on_enrolled
+        self.on_status = on_status
         self._lock = threading.Lock()
         self._samples: dict[str, list] = {}       # track id -> [(score, jpeg, vector)]
         self._first_seen: dict[str, float] = {}
@@ -154,6 +159,7 @@ class DemoEnroller:
             self._busy.add(track_id)
             samples = list(self._samples[track_id][: self._frames()])
         logger.info(f"Demo enrol started ({reason}): {len(samples)} capture(s)")
+        self._status("enrolling")
         threading.Thread(target=self._enrol, args=(track_id, samples), daemon=True,
                          name="demo-enrol").start()
         return True
@@ -187,11 +193,21 @@ class DemoEnroller:
                         f"({resp.get('generation', {}).get('gender_source')}), {time.time() - t0:.1f}s")
             if self.on_enrolled:
                 self.on_enrolled(slug)
+            self._status("done")
         except Exception as e:
             logger.error(f"Demo enrol failed after {time.time() - t0:.1f}s: {e}")
+            self._status("failed")
         finally:
             with self._lock:
                 self._busy.discard(track_id)
+
+    def _status(self, state: str) -> None:
+        if self.on_status is None:
+            return
+        try:
+            self.on_status(state)
+        except Exception:              # the on-screen text must never break an enrolment
+            logger.exception("demo status callback failed")
 
     def _write_entry(self, slug: str, resp: dict, vec: np.ndarray) -> None:
         arts = {a["name"]: a for a in resp.get("artifacts") or []}

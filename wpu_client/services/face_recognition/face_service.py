@@ -474,7 +474,8 @@ class FaceRecognitionService(ServiceBase):
         if self._diagnostic_mode:
             if getattr(self.config, "demo_mode", False):
                 self._demo = DemoEnroller(self.config, self.config.diagnostic_gallery_dir,
-                                          self._model_name, on_enrolled=self._on_demo_enrolled)
+                                          self._model_name, on_enrolled=self._on_demo_enrolled,
+                                          on_status=self._on_demo_status)
                 self.event_bus.subscribe("display.key", self._on_demo_enrol_key)
                 logger.info(
                     f"DEMO MODE ON — unrecognised faces are enrolled here (auto after "
@@ -1170,6 +1171,14 @@ class FaceRecognitionService(ServiceBase):
         tid = self._demo.enrol_best(self._unrecognised_ids())
         if tid is None:
             logger.info("Enrol key: no unrecognised face with captures in view")
+
+    def _on_demo_status(self, state: str) -> None:
+        """Tell the visitor what the demo enrolment is doing (slideshow shows it as a banner)."""
+        text = str(getattr(self.config, f"demo_text_{state}", "") or "")
+        hold = float(getattr(self.config, "demo_timeout_s", 60.0)) if state == "enrolling" \
+            else float(getattr(self.config, "demo_text_done_s", 6.0))
+        self.event_bus.publish(Event(event_type="demo.status",
+                                     data={"state": state, "text": text, "seconds": hold}))
 
     def _on_demo_enrolled(self, slug: str) -> None:
         # Re-read the gallery on the next loop: the new entry is picked up and the
