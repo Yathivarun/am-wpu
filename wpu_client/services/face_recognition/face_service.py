@@ -475,12 +475,14 @@ class FaceRecognitionService(ServiceBase):
             if getattr(self.config, "demo_mode", False):
                 self._demo = DemoEnroller(self.config, self.config.diagnostic_gallery_dir,
                                           self._model_name, on_enrolled=self._on_demo_enrolled,
-                                          on_status=self._on_demo_status)
+                                          on_status=self._on_demo_status,
+                                          asset_dirs=(self._assets_root, self._duo_assets_root))
                 self.event_bus.subscribe("display.key", self._on_demo_enrol_key)
                 logger.info(
                     f"DEMO MODE ON — unrecognised faces are enrolled here (auto after "
                     f"{self.config.demo_auto_enrol_s}s, or the '{self.config.demo_enrol_key}' key); "
-                    f"character art from {self.config.demo_service_url}; single slides only"
+                    f"character art from {self.config.demo_service_url}; "
+                    f"{'duo slides on' if getattr(self.config, 'demo_duo', True) else 'single slides only'}"
                 )
             self._gallery = DiagnosticGallery(self.config.diagnostic_gallery_dir)
             count = self._gallery.load()
@@ -1470,8 +1472,8 @@ class FaceRecognitionService(ServiceBase):
         # no fallback) shows each person's own slides instead.
         if "compose" not in self._scene_sources():
             return None
-        # Demo mode shows each visitor's own single slides only.
-        if getattr(self, "_demo", None) is not None:
+        # Demo mode: duo slides unless turned off (demo_duo: false).
+        if getattr(self, "_demo", None) is not None and not getattr(self.config, "demo_duo", True):
             return None
 
         cutouts_a = self._cutouts_for(id_a)

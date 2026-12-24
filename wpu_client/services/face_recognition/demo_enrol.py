@@ -14,7 +14,11 @@ picks its best captures, sends them to sketch-service's demo endpoint
 The gallery reload then releases the "Not recognized" face, and the next frame matches
 the new entry and shows the character slides. Captures stay in memory only and are
 never written to disk; nothing goes to the master server or MinIO. Entries are removed
-when the service stops and once they are older than `demo_retention_h`.
+when the service stops and once they are older than `demo_retention_h`, together with
+the slides composed from them (single and duo).
+
+Duo: two demo visitors in view together get the character_duo scenes (each roster already
+holds the duo figures of the visitor's gender); `demo_duo: false` keeps single slides only.
 
 Triggers: automatic (an unrecognised face held for `demo_auto_enrol_s`) and the
 operator's key on the wall display (event "demo.enrol").
@@ -77,8 +81,12 @@ class DemoEnroller:
 
     def __init__(self, config, gallery_dir: str, model_name: str,
                  on_enrolled: Optional[Callable[[str], None]] = None,
-                 on_status: Optional[Callable[[str], None]] = None):
+                 on_status: Optional[Callable[[str], None]] = None,
+                 asset_dirs=()):
         self.cfg = config
+        # Folders where slides composed from demo entries are cached (single: <slug>/,
+        # duo: <slug a>__<slug b>/). Purged with the entries they were made from.
+        self.asset_dirs = [Path(d) for d in asset_dirs]
         self.dir = Path(gallery_dir)
         self.model = model_name
         self.on_enrolled = on_enrolled
@@ -258,4 +266,21 @@ class DemoEnroller:
             removed += 1
         if removed:
             logger.info(f"Demo gallery: removed {removed} entr{'y' if removed == 1 else 'ies'}")
+        self._purge_assets()
         return removed
+
+    def _purge_assets(self) -> None:
+        """Remove composed slides (single and duo) of demo entries that no longer exist."""
+        alive = ({p.name for p in self.dir.iterdir() if p.is_dir() and p.name.startswith(DEMO_PREFIX)}
+                 if self.dir.is_dir() else set())
+        removed = 0
+        for root in self.asset_dirs:
+            if not root.is_dir():
+                continue
+            for p in root.iterdir():
+                demo = [n for n in p.name.split("__") if n.startswith(DEMO_PREFIX)]
+                if p.is_dir() and demo and any(n not in alive for n in demo):
+                    shutil.rmtree(p, ignore_errors=True)
+                    removed += 1
+        if removed:
+            logger.info(f"Demo slides: removed {removed} composed folder(s)")

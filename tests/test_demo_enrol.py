@@ -135,7 +135,7 @@ def test_purge_removes_old_and_all(tmp_path):
     assert not new.exists() and (tmp_path / "seeded").exists()
 
 
-def test_service_reads_demo_art_and_skips_duo(tmp_path, posted):
+def test_service_reads_demo_art_and_duo_follows_setting(tmp_path, posted, monkeypatch):
     from wpu_client.services.face_recognition import face_service as fs
 
     e = DemoEnroller(_cfg(), str(tmp_path), "mobilenet")
@@ -147,11 +147,40 @@ def test_service_reads_demo_art_and_skips_duo(tmp_path, posted):
     s._gallery = DiagnosticGallery(str(tmp_path))
     s._gallery.load()
     s._demo = e
-    s.config = SimpleNamespace(scene_source="compose", scene_source_fallback=False)
+    s.config = SimpleNamespace(scene_source="compose", scene_source_fallback=False, demo_duo=False)
     slug = s._gallery.entries()[0].slug
     cut = s._cutouts_for(slug)
     assert [a["character_id"] for a in cut["characters"]] == ["M01"] and cut["sau"] is None
-    assert s._build_duo_sketch_dir({}, {}, slug, slug) is None
+    assert s._build_duo_sketch_dir({}, {}, slug, slug) is None       # demo_duo off: singles only
+
+    calls = []
+
+    def fake_duo(arts_a, arts_b, g_a, g_b, scenes, cfg, out):
+        calls.append((len(arts_a), len(arts_b)))
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "character_scene_d1f.jpg").write_bytes(b"x")
+
+    monkeypatch.setattr(fs, "compose_duo_character", fake_duo)
+    s.config.demo_duo = True
+    s._duo_assets_root = tmp_path / "assets" / "duo"
+    s._assets_dir = lambda rid: tmp_path / "assets" / rid
+    s._enforce_asset_budget = lambda protect=None: None
+    out = s._build_duo_sketch_dir({"gender": "male"}, {"gender": "male"}, slug, slug)
+    assert out is not None and calls == [(1, 1)]
+
+
+def test_purge_removes_composed_single_and_duo_slides(tmp_path):
+    gal, assets = tmp_path / "gal", tmp_path / "assets"
+    duo = assets / "duo"
+    for d in (gal / "demo-a", gal / "demo-b", assets / "demo-a", assets / "demo-gone", assets / "seeded",
+              duo / "demo-a__demo-b", duo / "demo-a__demo-gone", duo / "seeded__other"):
+        d.mkdir(parents=True)
+    e = DemoEnroller(_cfg(), str(gal), "mobilenet", asset_dirs=(assets, duo))   # start: orphans go
+    assert (assets / "demo-a").exists() and (duo / "demo-a__demo-b").exists()
+    assert not (assets / "demo-gone").exists() and not (duo / "demo-a__demo-gone").exists()
+    e.purge()                                                                     # stop: all demo go
+    assert not (assets / "demo-a").exists() and not (duo / "demo-a__demo-b").exists()
+    assert (assets / "seeded").exists() and (duo / "seeded__other").exists()
 
 
 # ── on-screen status for the visitor (2026-12-17) ─────────────────────────────
