@@ -583,14 +583,14 @@ class SlideshowWindow(Gtk.ApplicationWindow):
         overlay.set_child(self.picture)
         overlay.add_overlay(self.preview_box)
 
-        # Demo mode banner: top centre, large, hidden unless an enrolment is under way.
+        # Demo mode banner: bottom centre, large, hidden unless an enrolment is under way.
         self.banner_label = Gtk.Label()
         self.banner_label.add_css_class("demo-banner")
         self.banner_label.set_wrap(True)
         self.banner_label.set_justify(Gtk.Justification.CENTER)
         self.banner_label.set_halign(Gtk.Align.CENTER)
-        self.banner_label.set_valign(Gtk.Align.START)
-        self.banner_label.set_margin_top(48)
+        self.banner_label.set_valign(Gtk.Align.END)
+        self.banner_label.set_margin_bottom(48)
         self.banner_label.set_visible(False)
         overlay.add_overlay(self.banner_label)
 
