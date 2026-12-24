@@ -527,23 +527,40 @@ class SlideshowWindow(Gtk.ApplicationWindow):
         self.camera_preview.set_content_fit(Gtk.ContentFit.CONTAIN)
         self.camera_preview.set_visible(False)  # hidden until first frame arrives
 
-        # Stack preview + label in a vertical box, anchored to the configured
-        # corner: top-left, top-right, bottom-left, or bottom-right.
+        # Preview anchored to the configured corner: top-left, top-right,
+        # bottom-left, or bottom-right.
         position = getattr(config, "camera_preview_position", "bottom-left")
         vpos, _, hpos = position.partition("-")
-        self.preview_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        self.preview_box.set_halign(Gtk.Align.END if hpos == "right" else Gtk.Align.START)
+        side = Gtk.Align.END if hpos == "right" else Gtk.Align.START
+        margin = 16
+        # The preview and the recognition label are two separate overlays, not one box:
+        # in a shared box a label wider than the preview made the box wider, GTK then
+        # scaled the preview up to that width (and taller), and it shrank back when the
+        # label went: the preview jumped on every recognition. Alone, the preview keeps
+        # its frame size (preview_size) and never moves. The label sits in its own
+        # overlay on the side away from the screen edge: above the preview in a bottom
+        # corner, below it in a top corner.
+        self.preview_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.preview_box.set_halign(side)
         self.preview_box.set_valign(Gtk.Align.END if vpos == "bottom" else Gtk.Align.START)
-        if hpos == "right":
-            self.preview_box.set_margin_end(16)
-        else:
-            self.preview_box.set_margin_start(16)
-        if vpos == "bottom":
-            self.preview_box.set_margin_bottom(16)
-        else:
-            self.preview_box.set_margin_top(16)
+        self.camera_preview.set_size_request(*self.preview_size)
         self.preview_box.append(self.camera_preview)
-        self.preview_box.append(self.overlay_label)
+        self.overlay_label.set_halign(side)
+        self.overlay_label.set_valign(Gtk.Align.END if vpos == "bottom" else Gtk.Align.START)
+        self.overlay_label.set_wrap(True)
+        self.overlay_label.set_max_width_chars(40)
+        label_gap = margin + self.preview_size[1] + 4 + 6  # preview + its 2 px border each side + spacing
+        for widget in (self.preview_box, self.overlay_label):
+            if hpos == "right":
+                widget.set_margin_end(margin)
+            else:
+                widget.set_margin_start(margin)
+        if vpos == "bottom":
+            self.preview_box.set_margin_bottom(margin)
+            self.overlay_label.set_margin_bottom(label_gap)
+        else:
+            self.preview_box.set_margin_top(margin)
+            self.overlay_label.set_margin_top(label_gap)
 
         # Apply CSS for styling
         provider = Gtk.CssProvider()
@@ -578,10 +595,11 @@ class SlideshowWindow(Gtk.ApplicationWindow):
         )
         self.camera_preview.add_css_class("camera-preview")
 
-        # Use GtkOverlay — single preview_box overlay contains both widgets
+        # Preview and recognition label: separate overlays (see above).
         overlay = Gtk.Overlay()
         overlay.set_child(self.picture)
         overlay.add_overlay(self.preview_box)
+        overlay.add_overlay(self.overlay_label)
 
         # Demo mode banner: bottom centre, large, hidden unless an enrolment is under way.
         self.banner_label = Gtk.Label()
