@@ -1,0 +1,20 @@
+# TEMPLATE — do not install this file directly.
+# scripts/setup.sh substitutes @APP_DIR@ / @RUN_USER@ / @DISPLAY_ENV@ with the
+# values detected on the device and writes the result to /etc/systemd/system/.
+
+[Unit]
+Description=WPU hardware monitor (temperature, throttling, CPU, memory, disk; beside any slideshow mode)
+After=network-online.target
+
+[Service]
+Type=simple
+User=@RUN_USER@
+WorkingDirectory=@APP_DIR@
+ExecStart=@APP_DIR@/.venv/bin/python -m wpu_client.monitor
+# on-failure, not always: `monitor.enabled: false` exits cleanly and stays off.
+Restart=on-failure
+RestartSec=10
+Nice=10
+
+[Install]
+WantedBy=multi-user.target

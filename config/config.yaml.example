@@ -119,3 +119,18 @@ services:
       jpeg_quality: 90
       face_margin: 0.25
       max_bytes: 21474836480  # 20 GB
+
+# Hardware monitor (wpu-monitor.service, wpu_client/monitor.py). Runs beside any mode and never
+# touches the camera or the screen. Daily CSV + events log in `dir`; read-only status page at
+# http://<pi>:<http_port>/ (also /status.json, /today.csv, /events).
+monitor:
+  enabled: true
+  interval_s: 10
+  dir: "data/monitor"
+  keep_days: 14
+  http_port: 8099        # 0 = no status page
+  temp_warn_c: 75        # Pi soft limit ~80 °C, hard throttle 85 °C
+  temp_alert_c: 80
+  disk_warn_gb: 2
+  mem_warn_pct: 90
+  check_sketch_server: true   # demo mode: alert when demo_service_url stops answering

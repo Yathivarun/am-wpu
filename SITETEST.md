@@ -32,5 +32,8 @@ Every test writes `data/sitetest/<session>/results/NNN_<test>_<VERDICT>.json` + 
   is computed from.
 - Never unplug the camera ribbon while powered (not hot-pluggable). Video slides are out of scope.
 - `app restore` puts the units back exactly as installed; config/config.yaml is never edited.
+- The hardware monitor (`wpu-monitor.service`, README "Hardware monitor") runs all the time beside
+  any mode: status page `http://<pi>:8099/`, daily CSV in `data/monitor/`. `telemetry start` is
+  still the per-session log the report reads.
 - Captures (full frames + face crops) go to `data/captures/`. On the laptop, run
   `python sitetest.py report --session <unpacked bundle>/session`.

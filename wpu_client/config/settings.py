@@ -171,11 +171,32 @@ class ServicesConfig(BaseModel):
     face_recognition: FaceRecognitionConfig = Field(default_factory=FaceRecognitionConfig)
 
 
+class MonitorConfig(BaseModel):
+    """Hardware monitor (wpu_client/monitor.py, unit wpu-monitor.service).
+
+    Runs beside whichever slideshow unit is active (or none) and never touches the
+    camera or the screen: one CSV row per interval, an events log, and a read-only
+    status page on the LAN.
+    """
+
+    enabled: bool = True
+    interval_s: float = 10.0
+    dir: str = "data/monitor"         # relative to the app directory unless absolute
+    keep_days: int = 14               # daily CSVs older than this are deleted
+    http_port: int = 8099             # status page http://<pi>:8099/ ; 0 = no page
+    temp_warn_c: float = 75.0         # Pi 4/5 soft limit ~80, hard throttle 85
+    temp_alert_c: float = 80.0
+    disk_warn_gb: float = 2.0
+    mem_warn_pct: float = 90.0
+    check_sketch_server: bool = True  # demo mode: is demo_service_url answering?
+
+
 class Settings(BaseModel):
     """Global application settings."""
 
     log_level: str = "INFO"
     services: ServicesConfig = Field(default_factory=ServicesConfig)
+    monitor: MonitorConfig = Field(default_factory=MonitorConfig)
 
     @classmethod
     def load(cls, config_path: Optional[str | Path] = None) -> "Settings":

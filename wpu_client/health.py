@@ -46,6 +46,7 @@ UNITS = (
     "slideshow-server.service",
     "slideshow-diagnostic.service",
     "slideshow-only.service",
+    "slideshow-demo.service",
 )
 
 REQUIRED_MODELS = (

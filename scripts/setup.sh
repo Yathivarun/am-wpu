@@ -151,7 +151,7 @@ Environment=XDG_RUNTIME_DIR=/run/user/$RUN_UID"
   echo "   app dir : $APP_DIR"
   echo "   user    : $RUN_USER (uid $RUN_UID)"
   echo "   session : ${XDG_SESSION_TYPE:-unknown}"
-  for unit in slideshow-server.service slideshow-diagnostic.service slideshow-only.service slideshow-demo.service; do
+  for unit in slideshow-server.service slideshow-diagnostic.service slideshow-only.service slideshow-demo.service wpu-monitor.service; do
     awk -v app="$APP_DIR" -v usr="$RUN_USER" -v disp="$display_env" '
       /^# TEMPLATE|^# scripts\/setup\.sh|^# values detected/ { next }
       { gsub(/@APP_DIR@/, app); gsub(/@RUN_USER@/, usr); gsub(/@DISPLAY_ENV@/, disp); print }
@@ -173,6 +173,8 @@ step_enable() {
   # tools you probably want next. It comes up on the next boot, or start it by
   # hand once the config is right.
   $SUDO systemctl enable slideshow-server.service
+  # The hardware monitor runs beside any mode and holds neither camera nor display: on and started.
+  $SUDO systemctl enable --now wpu-monitor.service
   $SUDO systemctl disable slideshow-diagnostic.service 2>/dev/null || true
   $SUDO systemctl disable slideshow-only.service 2>/dev/null || true
   $SUDO systemctl disable slideshow-demo.service 2>/dev/null || true

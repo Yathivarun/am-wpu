@@ -178,6 +178,27 @@ fullscreen display, so starting one stops the others.
 | `slideshow-only.service` | Slideshow alone — no camera, no models, no server | disabled |
 | `slideshow-demo.service` | Demo mode: enrol visitors on the spot, character art from sketch-service (see Demo mode) | disabled |
 
+### Hardware monitor (`wpu-monitor.service`)
+
+Runs beside whichever unit above is active, or none, and keeps running across mode switches,
+app restarts and reboots (enabled and started by `setup.sh`). It holds neither the camera nor
+the display. Every 10 s it logs SoC temperature, throttling and under-voltage flags, CPU clock
+and load, memory, the app's own memory and CPU, disk, fan, the active mode and its restart
+count; in demo mode also whether the sketch server answers. It also counts demo enrolments
+(done, failed, seconds) and app error lines from the journal.
+
+| Where | What |
+|---|---|
+| `http://<pi>:8099/` | Status page (refreshes itself): alerts, current values, today's peaks and counts, recent events |
+| `/status.json`, `/today.csv`, `/events` | The same as JSON, today's samples, the events log |
+| `data/monitor/YYYYMMDD.csv` | One row per sample, one file per day, kept 14 days |
+| `data/monitor/events.log` | Changes only: alert raised / cleared, mode switch, app restart, enrolment done / failed |
+
+Alerts: temperature ≥ 75 °C (warn) and ≥ 80 °C, throttling, under-voltage, disk < 2 GB, memory
+≥ 90 %, no slideshow unit running, sketch server down (demo mode), clock not synchronised (no
+time server: timestamps drift). Settings: `monitor:` in config/config.yaml (see the example).
+`python -m wpu_client.monitor --once` prints one sample.
+
 Only `slideshow-server` starts on boot. The others are installed ready to
 go and turned on deliberately.
 

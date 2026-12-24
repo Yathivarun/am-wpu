@@ -26,6 +26,7 @@ UNITS = {
     "diagnostic": "slideshow-diagnostic.service",
     "server": "slideshow-server.service",
     "only": "slideshow-only.service",
+    "demo": "slideshow-demo.service",
 }
 DROPIN_NAME = "sitetest.conf"
 APP_LOG = Path("/var/log/wpu-client/app.log")
