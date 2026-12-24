@@ -157,6 +157,30 @@ CAMERA_MAIN_FORMAT = "RGB888"
 CAMERA_LORES_SIZE = (320, 240)       # live preview — full FOV, cheap to pull
 CAMERA_LORES_FORMAT = "YUV420"
 
+# ─── Field of view (config: camera_fov, camera_fov_offset) ──────────────────
+# camera_fov < 1.0 narrows the view by cropping the sensor (libcamera ScalerCrop),
+# and the crop is read from the FULL-RESOLUTION sensor mode (3280x2464), not the
+# binned 1640x1232 one: cropping a binned readout would upscale fewer pixels into
+# `main` and lose detail. At 0.7 the crop is 2296x1725 sensor pixels, scaled down
+# by the ISP to CAMERA_MAIN_SIZE, so faces are ~1.4x larger and at least as sharp.
+# Both streams come from the same crop: the preview shows exactly what is detected.
+
+
+def fov_crop(max_rect, fov: float, offset=(0.0, 0.0)) -> tuple[int, int, int, int]:
+    """The ScalerCrop rectangle (x, y, w, h) for a field-of-view fraction of `max_rect`.
+
+    `max_rect` is the camera's largest crop (x0, y0, W, H); `fov` the kept fraction of
+    width and height (aspect unchanged); `offset` (-1..1, -1..1) moves the crop from the
+    centre towards the left/top (-1) or right/bottom (+1) edge.
+    """
+    x0, y0, W, H = (int(v) for v in max_rect)
+    fov = min(1.0, max(0.05, float(fov)))
+    cw, ch = max(2, int(W * fov) & ~1), max(2, int(H * fov) & ~1)
+    ox, oy = (min(1.0, max(-1.0, float(v))) for v in offset)
+    x = x0 + round((W - cw) / 2 * (1 + ox))
+    y = y0 + round((H - ch) / 2 * (1 + oy))
+    return (x & ~1, y & ~1, cw, ch)
+
 
 def _has_composed_slides(display_dir: Path) -> bool:
     """Whether the composer wrote any scene slide (videos don't count)."""
@@ -378,22 +402,49 @@ class FaceRecognitionService(ServiceBase):
 
         # Initialize camera
         # `main` (detection/dataset) and `lores` (live preview) are both
-        # derived from the same full-FOV sensor mode — see the CAMERA_* /
-        # module-level comment above for why. They can be resized/tuned
-        # independently without affecting each other's field of view.
+        # derived from the same sensor readout and the same crop — see the
+        # CAMERA_* and FOV notes at the top. They can be resized independently
+        # without affecting each other's field of view.
         try:
             self._camera = Picamera2()
-            config = self._camera.create_preview_configuration(
-                main={"size": CAMERA_MAIN_SIZE, "format": CAMERA_MAIN_FORMAT},
-                lores={"size": CAMERA_LORES_SIZE, "format": CAMERA_LORES_FORMAT},
-            )
-            self._camera.configure(config)
+            fov = float(getattr(self.config, "camera_fov", 1.0))
+            streams = {
+                "main": {"size": CAMERA_MAIN_SIZE, "format": CAMERA_MAIN_FORMAT},
+                "lores": {"size": CAMERA_LORES_SIZE, "format": CAMERA_LORES_FORMAT},
+            }
+            sensor_size = None
+            if fov < 1.0:
+                # Full-resolution readout for the crop (see the FOV note at the top).
+                sensor_size = tuple(self._camera.camera_properties["PixelArraySize"])
+                try:
+                    config = self._camera.create_preview_configuration(
+                        **streams, sensor={"output_size": sensor_size}
+                    )
+                    self._camera.configure(config)
+                except Exception as e:
+                    logger.warning(f"Full-resolution sensor mode unavailable ({e}); cropping the binned mode")
+                    sensor_size = None
+            if sensor_size is None:
+                config = self._camera.create_preview_configuration(**streams)
+                self._camera.configure(config)
             self._camera.start()
             logger.info(
                 f"Picamera2 started successfully "
                 f"(main={CAMERA_MAIN_SIZE[0]}x{CAMERA_MAIN_SIZE[1]} {CAMERA_MAIN_FORMAT}, "
                 f"lores={CAMERA_LORES_SIZE[0]}x{CAMERA_LORES_SIZE[1]} {CAMERA_LORES_FORMAT})"
             )
+            if fov < 1.0:
+                try:
+                    full = self._camera.camera_controls["ScalerCrop"][1]
+                    crop = fov_crop(full, fov, getattr(self.config, "camera_fov_offset", (0.0, 0.0)))
+                    self._camera.set_controls({"ScalerCrop": crop})
+                    logger.info(
+                        f"Field of view {fov:.0%} of full: sensor crop {crop[2]}x{crop[3]} at "
+                        f"({crop[0]},{crop[1]}), sensor mode "
+                        f"{'x'.join(map(str, sensor_size)) if sensor_size else 'binned'}"
+                    )
+                except Exception as e:
+                    logger.warning(f"Failed to set field of view {fov}: {e}; using the full view")
 
             # +15% brighter than auto-exposure's own target, so low-light
             # scenes still detect. This is exposure COMPENSATION (EV bias on
@@ -1134,6 +1185,7 @@ class FaceRecognitionService(ServiceBase):
                 self.config.diagnostic_match_threshold if self._diagnostic_mode else None
             ),
             "min_face_size": self.config.min_face_size,
+            "camera_fov": getattr(self.config, "camera_fov", 1.0),
             "faces": faces,
             "tracked": tracked,
             "displayed": displayed,

@@ -52,6 +52,16 @@ class FaceRecognitionConfig(BaseModel):
 
     enabled: bool = True
     camera_id: int = 0
+    # Camera field of view, as a fraction of the sensor's full width and height
+    # (1.0 = full, about 62 degrees across on the standard imx219 lens). Below 1.0
+    # the camera reads the sensor at full resolution and crops the centre, so a
+    # narrower view does not cost detail: at 0.7 a face is about 1.4x larger in
+    # the frame and comes from 2296x1725 sensor pixels instead of binned ones.
+    camera_fov: float = Field(0.7, ge=0.3, le=1.0)
+    # Where the narrower view sits on the sensor: (x, y), each -1..1, 0 = centred;
+    # -1/1 = against the left/right (x) or top/bottom (y) edge. A camera mounted
+    # high looking at people below centre: y > 0.
+    camera_fov_offset: list[float] = Field(default_factory=lambda: [0.0, 0.0], min_length=2, max_length=2)
     n: int = 3
     # Recognition model — selects both the on-device embedder and the server
     # gallery the identify request queries. These are two disjoint vector
