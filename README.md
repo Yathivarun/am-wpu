@@ -71,11 +71,34 @@ Steps can be run on their own — useful when re-applying one thing, and it is
 how a deploy tool drives it:
 
 ```bash
-./scripts/setup.sh --list                # perms apt venv dirs models config units enable check
+./scripts/setup.sh --list                # perms apt venv dirs models config display units enable check
 ./scripts/setup.sh --skip-apt            # everything but the slow half
 ./scripts/setup.sh config units          # just these
 WPU_USER=dreamvu ./scripts/setup.sh      # when running as root; the kiosk never runs as root
 ```
+
+### Zuper LED wall
+
+The Zuper LED controller asserts no HDMI hot-plug and sends no usable EDID, so on
+a stock Pi the wall goes blank after the boot splash (the KMS driver turns HDMI
+off and Wayland falls back to a headless output). Set the Pi up for it:
+
+```bash
+./scripts/setup.sh --display zuper              # full setup, or only: --display zuper display units
+sudo reboot
+```
+
+This switches `/boot/firmware/config.txt` to firmware KMS (`vc4-fkms-v3d`) with
+hot-plug forced, the EDID ignored and 1920x1080 @ 60 Hz (original kept as
+`config.txt.wpu-orig`); switches the desktop session to X11; writes all
+slideshow units with the X11 environment (`GDK_BACKEND=x11`, `DISPLAY=:0`);
+and sets `scale_mode: fill`. `--display hdmi` restores the boot config for an
+ordinary monitor. Re-running is safe.
+
+Power the wall and set its input to HDMI (Zuper app) **before** the Pi boots. If
+the wall restarts while the Pi runs, it comes back in its own playback mode and
+the Pi does not pick it up again: set it back to HDMI, then reboot the Pi, or
+run `DISPLAY=:0 xrandr --output HDMI-1 --auto` over ssh.
 
 Then create a config and point it at your server:
 

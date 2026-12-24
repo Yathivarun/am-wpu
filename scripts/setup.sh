@@ -6,6 +6,7 @@ set -euo pipefail
 #   scripts/setup.sh --skip-apt       everything but the apt step
 #   scripts/setup.sh venv config      only those steps
 #   scripts/setup.sh --list           what the steps are
+#   scripts/setup.sh --display zuper  also set the Pi up for the Zuper LED wall (see step_display)
 #
 # Steps are separate functions so a deploy tool can call one without the rest:
 # apt is the slow half and rarely needs re-running, while `config` or `units`
@@ -14,12 +15,20 @@ set -euo pipefail
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$APP_DIR"
 
-STEPS=(perms apt venv dirs models config units enable check)
+STEPS=(perms apt venv dirs models config display units enable check)
 
 usage() {
-  echo "usage: scripts/setup.sh [--skip-apt] [--list] [step ...]"
+  echo "usage: scripts/setup.sh [--skip-apt] [--display hdmi|zuper] [--list] [step ...]"
   echo "steps: ${STEPS[*]}"
 }
+
+# Display profile: empty = leave the display setup as it is (step_display does nothing).
+#   zuper  Zuper LED wall (6:7 panel behind a controller with no usable hot-plug/EDID)
+#   hdmi   ordinary HDMI monitor or TV: undo the zuper boot settings
+DISPLAY_PROFILE="${WPU_DISPLAY:-}"
+BOOT_CONFIG="${WPU_BOOT_CONFIG:-/boot/firmware/config.txt}"
+ZUPER_BEGIN="# >>> wpu-display: zuper (scripts/setup.sh --display zuper)"
+ZUPER_END="# <<< wpu-display: zuper"
 
 # ── who this is being set up for ────────────────────────────────────────
 # Not `id -un`: under Ansible this script often runs as root, and the kiosk
@@ -135,22 +144,113 @@ step_config() {
     | sed 's/^/        /'
 }
 
+step_display() {
+  # The Zuper LED controller asserts no HDMI hot-plug and sends no usable EDID. The
+  # default KMS driver (vc4-kms-v3d) then reports HDMI as disconnected and turns it
+  # off once Linux boots, and Wayland (labwc) falls back to a headless output: the
+  # wall goes blank after the boot splash. The fix that worked on site:
+  #   - firmware KMS (vc4-fkms-v3d) with hot-plug forced and the EDID ignored,
+  #     1920x1080 @ 60 Hz (hdmi_group=1, hdmi_mode=16);
+  #   - the X11 desktop session instead of Wayland;
+  #   - X11 environment in the slideshow units (step_units picks it from the session);
+  #   - scale_mode: fill in config.yaml (the 6:7 panel shows a squeezed 1920x1080).
+  # Takes effect after a reboot. Power the wall and set it to HDMI (Zuper app) before
+  # the Pi boots: a wall restarted while the Pi runs is not picked up again.
+  case "$DISPLAY_PROFILE" in
+    "")    echo "== display: unchanged (use --display zuper|hdmi to change it)"; return 0 ;;
+    zuper|hdmi) ;;
+    *)     echo "unknown display profile: $DISPLAY_PROFILE (zuper or hdmi)" >&2; exit 2 ;;
+  esac
+  echo "== display: $DISPLAY_PROFILE"
+  if [ ! -f "$BOOT_CONFIG" ]; then
+    echo "   $BOOT_CONFIG not found (not a Raspberry Pi?) — skipped"
+    return 0
+  fi
+  local bsudo="$SUDO"
+  [ -w "$BOOT_CONFIG" ] && [ -w "$(dirname "$BOOT_CONFIG")" ] && bsudo=""
+  [ -f "$BOOT_CONFIG.wpu-orig" ] || $bsudo cp -p "$BOOT_CONFIG" "$BOOT_CONFIG.wpu-orig"
+  # Start from the file without our block, so re-runs and profile changes are clean.
+  local tmp
+  tmp="$(mktemp)"
+  awk -v b="$ZUPER_BEGIN" -v e="$ZUPER_END" '
+    $0 == b { skip = 1; next }  $0 == e { skip = 0; next }  !skip { print }
+  ' "$BOOT_CONFIG" > "$tmp"
+  if [ "$DISPLAY_PROFILE" = "zuper" ]; then
+    # The KMS overlay is commented out, not deleted, so `--display hdmi` can restore it.
+    sed -i 's/^dtoverlay=vc4-kms-v3d\(.*\)$/#wpu-zuper# dtoverlay=vc4-kms-v3d\1/' "$tmp"
+    # Our block goes at the top level ([all]), before any model-specific section.
+    awk -v b="$ZUPER_BEGIN" -v e="$ZUPER_END" '
+      !done && /^\[/ { print b; print "dtoverlay=vc4-fkms-v3d"; print "hdmi_force_hotplug=1";
+                       print "hdmi_group=1"; print "hdmi_mode=16"; print "hdmi_ignore_edid=0xa5000080";
+                       print e; done = 1 }
+      { print }
+      END { if (!done) { print b; print "dtoverlay=vc4-fkms-v3d"; print "hdmi_force_hotplug=1";
+                         print "hdmi_group=1"; print "hdmi_mode=16"; print "hdmi_ignore_edid=0xa5000080";
+                         print e } }
+    ' "$tmp" > "$tmp.2" && mv "$tmp.2" "$tmp"
+  else
+    sed -i 's/^#wpu-zuper# //' "$tmp"
+  fi
+  if cmp -s "$tmp" "$BOOT_CONFIG"; then
+    echo "   $BOOT_CONFIG: already set"
+  else
+    $bsudo cp "$tmp" "$BOOT_CONFIG"
+    echo "   $BOOT_CONFIG: updated (original kept as $BOOT_CONFIG.wpu-orig) — reboot to apply"
+  fi
+  rm -f "$tmp"
+
+  if [ "$DISPLAY_PROFILE" = "zuper" ]; then
+    if [ "$(desktop_session)" = "x11" ]; then
+      echo "   desktop session: already X11"
+    elif command -v raspi-config >/dev/null; then
+      $SUDO raspi-config nonint do_wayland W1   # W1 = X11 (Openbox)
+      echo "   desktop session: switched to X11 — reboot to apply"
+    else
+      echo "   desktop session: raspi-config not found — switch to X11 by hand" >&2
+    fi
+    if [ -f config/config.yaml ]; then
+      as_run_user sed -i -E 's/^(\s*scale_mode:\s*)"?[a-z]+"?/\1"fill"/' config/config.yaml
+      echo "   config.yaml: scale_mode fill"
+    fi
+  else
+    echo "   desktop session left as it is (X11 also works on HDMI); config.yaml scale_mode: set by hand (fit for a TV)"
+  fi
+}
+
+# The desktop session the kiosk user logs into: x11 or wayland. From the autologin
+# session in LightDM (what the next boot will run), not this shell's environment —
+# over ssh XDG_SESSION_TYPE is "tty".
+desktop_session() {
+  local s
+  s="$(sed -n 's/^autologin-session=//p' /etc/lightdm/lightdm.conf 2>/dev/null | tail -1)"
+  case "$s" in
+    *-x|*-x11|*openbox*|LXDE-pi-x) echo x11 ;;
+    "") [ "${XDG_SESSION_TYPE:-}" = "x11" ] && echo x11 || echo wayland ;;
+    *) echo wayland ;;
+  esac
+}
+
 step_units() {
   echo "== units: install systemd units for this device"
   # The units in systemd/ are templates — the app may be unpacked anywhere and run
   # as any user, so bake in what we actually detected rather than assuming
   # /home/dreamvu/wpu_client and uid 1000.
-  local display_env
-  if [ "${XDG_SESSION_TYPE:-}" = "x11" ]; then
-    display_env="Environment=DISPLAY=${DISPLAY:-:0}
-Environment=XAUTHORITY=$RUN_HOME/.Xauthority"
+  local display_env session
+  session="$(desktop_session)"
+  [ "$DISPLAY_PROFILE" = "zuper" ] && session=x11   # step_display has just switched it
+  if [ "$session" = "x11" ]; then
+    # GDK_BACKEND pins GTK 4 to X11: without it, it may look for a Wayland socket first.
+    display_env="Environment=GDK_BACKEND=x11
+Environment=DISPLAY=:0
+Environment=XAUTHORITY=$RUN_HOME/.Xauthority
+Environment=XDG_RUNTIME_DIR=/run/user/$RUN_UID"
   else
     display_env="Environment=WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-wayland-0}
 Environment=XDG_RUNTIME_DIR=/run/user/$RUN_UID"
   fi
   echo "   app dir : $APP_DIR"
   echo "   user    : $RUN_USER (uid $RUN_UID)"
-  echo "   session : ${XDG_SESSION_TYPE:-unknown}"
+  echo "   session : $session"
   for unit in slideshow-server.service slideshow-diagnostic.service slideshow-only.service slideshow-demo.service wpu-monitor.service; do
     awk -v app="$APP_DIR" -v usr="$RUN_USER" -v disp="$display_env" '
       /^# TEMPLATE|^# scripts\/setup\.sh|^# values detected/ { next }
@@ -198,6 +298,8 @@ requested=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --skip-apt) skip_apt=1 ;;
+    --display)  DISPLAY_PROFILE="${2:-}"; shift ;;
+    --display=*) DISPLAY_PROFILE="${1#--display=}" ;;
     --list)     echo "${STEPS[*]}"; exit 0 ;;
     -h|--help)  usage; exit 0 ;;
     -*)         usage >&2; exit 2 ;;
