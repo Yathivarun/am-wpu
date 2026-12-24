@@ -37,7 +37,7 @@ def test_offset_of_a_non_zero_origin():
 
 
 def test_config_default_and_limits():
-    assert FaceRecognitionConfig().camera_fov == 0.7
+    assert FaceRecognitionConfig().camera_fov == 0.49
     assert FaceRecognitionConfig(camera_fov=1.0).camera_fov == 1.0
     with pytest.raises(ValidationError):
         FaceRecognitionConfig(camera_fov=1.2)

@@ -55,9 +55,10 @@ class FaceRecognitionConfig(BaseModel):
     # Camera field of view, as a fraction of the sensor's full width and height
     # (1.0 = full, about 62 degrees across on the standard imx219 lens). Below 1.0
     # the camera reads the sensor at full resolution and crops the centre, so a
-    # narrower view does not cost detail: at 0.7 a face is about 1.4x larger in
-    # the frame and comes from 2296x1725 sensor pixels instead of binned ones.
-    camera_fov: float = Field(0.7, ge=0.3, le=1.0)
+    # narrower view does not cost detail. 0.49 (default, half the full width): a face
+    # is about 2x larger and comes from 1606x1206 sensor pixels, about the detection
+    # frame's own size; much below that the crop is upscaled and detail drops.
+    camera_fov: float = Field(0.49, ge=0.3, le=1.0)
     # Where the narrower view sits on the sensor: (x, y), each -1..1, 0 = centred;
     # -1/1 = against the left/right (x) or top/bottom (y) edge. A camera mounted
     # high looking at people below centre: y > 0.

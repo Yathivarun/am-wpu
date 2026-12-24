@@ -143,11 +143,13 @@ Adding art: drop it in, then regenerate the manifest and pack it for the host.
 | `api_endpoint`, `wpu_endpoint`, `sau_media_endpoint` | Your server's host — all three point at the same machine |
 | `model` | `mobilenet` (MobileFaceNet, 512-D). This is the only gallery the server enrols into |
 | `scale_mode` | `fill` for the 6:7 production panel, `fit` for an ordinary monitor |
-| `camera_fov`, `camera_fov_offset` | Camera field of view, fraction of the full sensor (default `0.7`, i.e. 30% narrower than full), and where it sits (`[x, y]`, -1..1, 0 = centred; `y > 0` looks lower) |
+| `camera_fov`, `camera_fov_offset` | Camera field of view, fraction of the full sensor (default `0.49`, about half the full width), and where it sits (`[x, y]`, -1..1, 0 = centred; `y > 0` looks lower) |
 
 `camera_fov` below 1.0 crops the sensor at full resolution (3280x2464) rather
 than the binned 1640x1232 readout, so the narrower view keeps its detail: at
-0.7 faces are about 1.4x larger in the frame, from 2296x1724 sensor pixels.
+0.49 faces are about 2x larger in the frame, from 1606x1206 sensor pixels
+(measured about 7x sharper than cropping the binned readout). Below about 0.49
+the crop is smaller than the detection frame and is upscaled.
 The detection frame stays 1640x1232 and the preview shows the same view.
 `1.0` is the previous full view.
 

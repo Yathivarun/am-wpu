@@ -43,8 +43,9 @@ services:
     camera_id: 0
     # Camera field of view: fraction of the sensor's full width/height (1.0 = full,
     # ~62 degrees). Below 1.0 the centre is cropped from the full-resolution sensor
-    # readout, so detail is kept and faces appear larger (0.7: ~1.4x).
-    camera_fov: 0.7
+    # readout, so detail is kept and faces appear larger (0.49: ~2x; below ~0.49
+    # the crop is upscaled and detail drops).
+    camera_fov: 0.49
     # Where the narrower view sits: [x, y], each -1..1, 0 = centred; y > 0 looks
     # lower (a camera mounted high, people below the centre of the view).
     camera_fov_offset: [0.0, 0.0]
