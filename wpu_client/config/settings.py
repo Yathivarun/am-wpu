@@ -25,6 +25,26 @@ class SlideshowConfig(BaseModel):
     background_color: str = "black"
     scale_mode: str = "fill"  # fill, fit, crop
     sort_mode: str = "alphabetical"  # numeric, alphabetical
+    # Animation between image slides (videos start without one). One of:
+    #   page-turn (default: the old slide curls off like a page), fade, fade-black,
+    #   slide-left/right/up/down (new slide moves in over the old),
+    #   push-left/right/up/down (both move), wipe-left/right/up/down,
+    #   zoom, rotate, flip, cube (3D), random (a different one each time), none.
+    transition: str = "page-turn"
+    transition_duration_ms: int = Field(1200, ge=0, le=5000)
+    # Live camera preview in a corner of the screen.
+    camera_preview_enabled: bool = True
+    camera_preview_width: int = Field(320, ge=40, le=1640)
+    camera_preview_height: int = Field(240, ge=30, le=1232)
+    camera_preview_position: Literal["bottom-left", "bottom-right", "top-left", "top-right"] = "bottom-left"
+
+    @model_validator(mode="after")
+    def _known_transition(self):
+        from wpu_client.services.slideshow.transition_geometry import TRANSITIONS
+
+        if self.transition not in TRANSITIONS:
+            raise ValueError(f"slideshow.transition {self.transition!r}: one of {', '.join(TRANSITIONS)}")
+        return self
 
 
 class CaptureStoreConfig(BaseModel):

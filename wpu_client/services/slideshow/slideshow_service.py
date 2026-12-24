@@ -19,6 +19,7 @@ from gi.repository import Gdk, GdkPixbuf, GLib, Gst, Gtk
 from wpu_client.config.settings import SlideshowConfig
 from wpu_client.core.events import Event, EventBus
 from wpu_client.core.service_base import ServiceBase
+from wpu_client.services.slideshow.transition_picture import TransitionPicture
 from wpu_client.utils.http import HTTPClient
 
 logger = logging.getLogger(__name__)
@@ -134,9 +135,9 @@ class _GstVideoPlayer:
         # threads so they overlap.
         pipeline_str = (
             f'filesrc location="{path}" ! decodebin ! queue max-size-buffers=4 ! '
-            f'videoconvert name=convert ! '
+            f"videoconvert name=convert ! "
             f'appsink name=sink caps="video/x-raw,format=RGBA" sync=true '
-            f'qos=true max-lateness={self.MAX_LATENESS_NS} max-buffers=1 drop=true'
+            f"qos=true max-lateness={self.MAX_LATENESS_NS} max-buffers=1 drop=true"
         )
         self.pipeline = Gst.parse_launch(pipeline_str)
 
@@ -188,8 +189,11 @@ class _GstVideoPlayer:
             try:
                 frame_bytes = GLib.Bytes.new(info.data)
                 texture = Gdk.MemoryTexture.new(
-                    width, height, Gdk.MemoryFormat.R8G8B8A8,
-                    frame_bytes, width * 4,
+                    width,
+                    height,
+                    Gdk.MemoryFormat.R8G8B8A8,
+                    frame_bytes,
+                    width * 4,
                 )
             finally:
                 buf.unmap(info)
@@ -309,8 +313,9 @@ class SlideshowService(ServiceBase):
     - Visitor images mode: Slideshow of visitor-specific WPU images
     """
 
-    def __init__(self, config: SlideshowConfig, event_bus: EventBus,
-                 face_service=None, diagnostic_mode: bool = False):
+    def __init__(
+        self, config: SlideshowConfig, event_bus: EventBus, face_service=None, diagnostic_mode: bool = False
+    ):
         """
         Initialize the slideshow service.
 
@@ -425,14 +430,15 @@ class SlideshowService(ServiceBase):
             return
 
         logger.info(
-            f"Person detected: {person_name} "
-            f"(registration_id: {registration_id}, sketches: {sketch_dir})"
+            f"Person detected: {person_name} (registration_id: {registration_id}, sketches: {sketch_dir})"
         )
 
         # Fetch WPU images and switch mode
         if self._app:
             self._app.switch_to_visitor_mode(
-                registration_id, person_name, sketch_dir,
+                registration_id,
+                person_name,
+                sketch_dir,
                 unrecognized=event.data.get("unrecognized", False),
             )
 
@@ -499,10 +505,13 @@ class SlideshowWindow(Gtk.ApplicationWindow):
         # Main container box
         self.main_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
 
-        # Create picture widget for images
-        self.picture = Gtk.Picture()
-        self.picture.set_vexpand(True)
-        self.picture.set_hexpand(True)
+        # Slide picture: images change with config.transition (see transition_picture.py);
+        # video frames go straight through set_paintable.
+        self.picture = TransitionPicture(
+            transition=getattr(config, "transition", "page-turn"),
+            duration_ms=getattr(config, "transition_duration_ms", 1200),
+            background=config.background_color,
+        )
 
         # Per config.scale_mode — see the SCALE_MODE note at the top of this
         # module. Set here too so the very first frame is already correct.
@@ -519,8 +528,8 @@ class SlideshowWindow(Gtk.ApplicationWindow):
         # size, so a size request smaller than the texture has no effect.
         # getattr fallbacks keep this working if SlideshowConfig lacks the keys.
         self.preview_size = (
-            getattr(config, "camera_preview_width", 160),
-            getattr(config, "camera_preview_height", 120),
+            getattr(config, "camera_preview_width", 320),
+            getattr(config, "camera_preview_height", 240),
         )
         self.preview_enabled = getattr(config, "camera_preview_enabled", True)
         self.camera_preview = Gtk.Picture()
@@ -590,9 +599,7 @@ class SlideshowWindow(Gtk.ApplicationWindow):
         """.encode()
         provider.load_from_data(css)
         display = self.get_display()
-        Gtk.StyleContext.add_provider_for_display(
-            display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
-        )
+        Gtk.StyleContext.add_provider_for_display(display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         self.camera_preview.add_css_class("camera-preview")
 
         # Preview and recognition label: separate overlays (see above).
@@ -757,7 +764,7 @@ class SlideshowWindow(Gtk.ApplicationWindow):
         self.picture.set_content_fit(fit)
 
         texture = Gdk.Texture.new_for_pixbuf(pixbuf)
-        self.picture.set_paintable(texture)
+        self.picture.show(texture)
 
         orientation = "portrait" if pixbuf.get_height() > pixbuf.get_width() else "landscape"
         logger.debug(
@@ -819,9 +826,7 @@ class SlideshowWindow(Gtk.ApplicationWindow):
         # _on_video_duration_known() reschedules this to the real duration
         # once known, so a legitimately long video isn't cut short by the
         # generic default.
-        self.timeout_id = GLib.timeout_add_seconds(
-            VIDEO_DISPLAY_SECONDS, self._on_video_fallback_timeout
-        )
+        self.timeout_id = GLib.timeout_add_seconds(VIDEO_DISPLAY_SECONDS, self._on_video_fallback_timeout)
 
         logger.debug(f"Playing video: {os.path.basename(video_path)}")
 
@@ -854,9 +859,7 @@ class SlideshowWindow(Gtk.ApplicationWindow):
             return
         if self.timeout_id is not None:
             GLib.source_remove(self.timeout_id)
-        self.timeout_id = GLib.timeout_add_seconds(
-            int(duration_s) + 2, self._on_video_fallback_timeout
-        )
+        self.timeout_id = GLib.timeout_add_seconds(int(duration_s) + 2, self._on_video_fallback_timeout)
 
     def _on_video_fallback_timeout(self) -> bool:
         """Duration-unknown fallback: advance after a fixed duration if
@@ -953,6 +956,7 @@ class SlideshowWindow(Gtk.ApplicationWindow):
         else:
             self.banner_label.set_visible(False)
         return True  # Keep timer running
+
     def update_camera_preview(self):
         """Refresh the bottom-left camera preview from the latest captured frame."""
         face_service = getattr(self.service, "face_service", None)
@@ -976,9 +980,10 @@ class SlideshowWindow(Gtk.ApplicationWindow):
             pixbuf = GdkPixbuf.Pixbuf.new_from_data(
                 frame.tobytes(),
                 GdkPixbuf.Colorspace.RGB,
-                False,   # has_alpha
-                8,       # bits_per_sample
-                w, h,
+                False,  # has_alpha
+                8,  # bits_per_sample
+                w,
+                h,
                 rowstride,
             )
             texture = Gdk.Texture.new_for_pixbuf(pixbuf)
@@ -1056,10 +1061,7 @@ class SlideshowApp(Gtk.Application):
         else:
             image_files.sort(key=lambda p: os.path.basename(p).lower())
 
-        logger.info(
-            f"Loaded {len(image_files)} stock slide(s) from {image_dir} "
-            f"({video_count} video(s))"
-        )
+        logger.info(f"Loaded {len(image_files)} stock slide(s) from {image_dir} ({video_count} video(s))")
         return image_files
 
     def _load_person_sketches(self, sketch_dir: str) -> list[str]:
@@ -1088,8 +1090,9 @@ class SlideshowApp(Gtk.Application):
         logger.info(f"Loaded {len(files)} local slide(s)/video(s) from {sketch_dir}")
         return files
 
-    def switch_to_visitor_mode(self, registration_id: str, person_name: str,
-                               sketch_dir: str = None, unrecognized: bool = False):
+    def switch_to_visitor_mode(
+        self, registration_id: str, person_name: str, sketch_dir: str = None, unrecognized: bool = False
+    ):
         """Switch to visitor-specific images mode.
 
         `unrecognized` marks the unknown-face preview: a random person's
@@ -1124,22 +1127,18 @@ class SlideshowApp(Gtk.Application):
 
         # Update overlay to show mode change
         with self.service._overlay_lock:
-            self.service._overlay_text = (
-                "Not recognized" if unrecognized else f"Welcome {person_name}!"
-            )
+            self.service._overlay_text = "Not recognized" if unrecognized else f"Welcome {person_name}!"
             self.service._overlay_hide_time = time.time() + 3
 
     def finish_visitor_cycle_then_stock(self):
         """Person left: let their remaining sketches display; the window
         reverts to stock when the visitor cycle wraps (see next_image)."""
+
         def _flag():
             win = self.current_window
             if win and win.mode == "visitor":
                 win.finish_cycle_then_stock = True
-                logger.info(
-                    "Person left — finishing their sketch cycle before "
-                    "reverting to stock images"
-                )
+                logger.info("Person left — finishing their sketch cycle before reverting to stock images")
             return False  # one-shot idle callback
 
         # Called from the face-recognition thread; the flag is read by GTK
@@ -1167,10 +1166,6 @@ class SlideshowApp(Gtk.Application):
         self.service.face_service = self.face_service
 
         self.current_window = SlideshowWindow(
-            self,
-            self.stock_images,
-            self.config,
-            self.service,
-            mode="stock"
+            self, self.stock_images, self.config, self.service, mode="stock"
         )
         self.current_window.present()

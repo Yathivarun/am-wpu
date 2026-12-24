@@ -420,6 +420,22 @@ Bodies are scaled by the visitor's height — `height_cm` from the identify
 response, or from `meta.json` in diagnostic mode — falling back to each
 scene's reference height when unknown.
 
+## Slide transitions
+
+Image slides change with an animation, set by `slideshow.transition` (videos
+start without one). Default `page-turn`: a plain paper sheet curls off from the
+right edge while the new slide fades in underneath. The others: `fade`,
+`fade-black`, `zoom`, `rotate`, `flip`, `cube`, `slide-*`, `push-*` and
+`wipe-*` (each `-left`, `-right`, `-up`, `-down`), `random` (a different one
+each change) and `none`. Length: `transition_duration_ms` (default 1200).
+
+Measured on a Pi 4 at 1920x1080: 2D transitions and `page-turn` run at
+23-34 fps, `flip` and `cube` (3D) at 17-20 fps.
+
+The camera preview (bottom-left by default) is 320x240; `camera_preview_width`,
+`camera_preview_height`, `camera_preview_position` and `camera_preview_enabled`
+change it. The recognition text sits above the preview.
+
 ## Scenes
 
 Backgrounds and their placement configs live in `data/base_scenes/`:
