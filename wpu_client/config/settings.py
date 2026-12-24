@@ -14,7 +14,7 @@ class SlideshowConfig(BaseModel):
 
     enabled: bool = True
     full_screen: bool = True
-    advance_time: int = 3
+    advance_time: int = 5  # seconds per image slide, transition included
     image_directory: str = "data/stock_images"
     image_extensions: list[str] = Field(
         default_factory=lambda: ["*.png", "*.jpg", "*.jpeg", "*.gif", "*.bmp", "*.webp"]
@@ -31,7 +31,7 @@ class SlideshowConfig(BaseModel):
     #   push-left/right/up/down (both move), wipe-left/right/up/down,
     #   zoom, rotate, flip, cube (3D), random (a different one each time), none.
     transition: str = "page-turn"
-    transition_duration_ms: int = Field(1200, ge=0, le=5000)
+    transition_duration_ms: int = Field(1600, ge=0, le=5000)
     # Live camera preview in a corner of the screen.
     camera_preview_enabled: bool = True
     camera_preview_width: int = Field(320, ge=40, le=1640)

@@ -427,7 +427,7 @@ start without one). Default `page-turn`: a plain paper sheet curls off from the
 right edge while the new slide fades in underneath. The others: `fade`,
 `fade-black`, `zoom`, `rotate`, `flip`, `cube`, `slide-*`, `push-*` and
 `wipe-*` (each `-left`, `-right`, `-up`, `-down`), `random` (a different one
-each change) and `none`. Length: `transition_duration_ms` (default 1200).
+each change) and `none`. Length: `transition_duration_ms` (default 1600), within each slide's `advance_time`.
 
 Measured on a Pi 4 at 1920x1080: 2D transitions and `page-turn` run at
 23-34 fps, `flip` and `cube` (3D) at 17-20 fps.

@@ -9,7 +9,7 @@ services:
   slideshow:
     enabled: true
     full_screen: true
-    advance_time: 2
+    advance_time: 4                # seconds per image slide, transition included
     image_directory: "data/stock_images"
     image_extensions:
       - "*.png"
@@ -45,7 +45,7 @@ services:
     #   wipe-left|right|up|down
     #   random      a different one each change;  none  instant switch
     transition: "page-turn"
-    transition_duration_ms: 1200   # keep below advance_time
+    transition_duration_ms: 1600   # keep well below advance_time
     # Live camera preview in a corner (the camera's 320x240 preview stream).
     camera_preview_enabled: true
     camera_preview_width: 320

@@ -19,7 +19,7 @@ W = 1920.0
 
 def test_config_defaults_and_validation():
     c = SlideshowConfig()
-    assert c.transition == "page-turn" and c.transition_duration_ms == 1200
+    assert c.transition == "page-turn" and c.transition_duration_ms == 1600
     assert (c.camera_preview_width, c.camera_preview_height) == (320, 240)
     for name in TRANSITIONS:
         SlideshowConfig(transition=name)
