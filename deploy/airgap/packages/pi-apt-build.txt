@@ -1,0 +1,8 @@
+# Only on the Pi that builds the four source-only wheels (pidng, pycairo,
+# pygobject, python-prctl); not needed on units, which install the built wheels.
+build-essential
+pkg-config
+libcairo2-dev
+libgirepository1.0-dev
+libcap-dev
+python3-dev

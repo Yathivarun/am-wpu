@@ -1,0 +1,22 @@
+# Runtime packages for a WPU Pi (same list as scripts/setup.sh step_apt),
+# plus what Ansible-managed units need. One package per line; comments allowed.
+python3
+python3-venv
+python3-dev
+libgtk-4-1
+gir1.2-gtk-4.0
+python3-gi
+python3-gi-cairo
+python3-picamera2
+libgl1
+libglib2.0-0
+libcap-dev
+gir1.2-gstreamer-1.0
+gstreamer1.0-plugins-good
+gstreamer1.0-plugins-bad
+gstreamer1.0-plugins-ugly
+gstreamer1.0-libav
+# fleet management
+chrony
+rsync
+curl
