@@ -103,6 +103,13 @@ step_venv() {
   # mid-download and fail the whole install after their retries.
   if command -v uv >/dev/null; then
     UV_HTTP_TIMEOUT="${UV_HTTP_TIMEOUT:-900}" as_run_user uv sync --frozen
+  elif [ -f requirements-pi.txt ]; then
+    # Release bundles carry the exact versions from uv.lock (make_release.sh).
+    # --no-deps: the list is complete, and resolving would let pip settle for
+    # older system packages (python3-psutil etc.) visible through
+    # --system-site-packages instead of the locked ones.
+    as_run_user ./.venv/bin/pip install --timeout 120 --retries 5 --no-deps -r requirements-pi.txt
+    as_run_user ./.venv/bin/pip install --timeout 120 --retries 5 --no-deps -e .
   else
     as_run_user ./.venv/bin/pip install --timeout 120 --retries 5 -e .
   fi

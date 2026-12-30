@@ -121,3 +121,4 @@ wpu_client/VERSION
 # Site test kit output and the capture store (frames of visitors)
 data/captures/
 data/sitetest/
+requirements-pi.txt

@@ -11,7 +11,14 @@ cd "$APP_DIR"
 # checkout that must stay clean.
 echo "$VER" > wpu_client/VERSION
 FILELIST="$(mktemp)"
-trap 'rm -f wpu_client/VERSION "$FILELIST"' EXIT
+trap 'rm -f wpu_client/VERSION requirements-pi.txt "$FILELIST"' EXIT
+
+# Exact Python packages from uv.lock, for units without uv: setup.sh installs
+# this list with --no-deps, so a pip-only (air-gapped) unit gets the same
+# versions as `uv sync --frozen` instead of whatever pyproject's ranges allow.
+uv export --frozen --no-dev --no-emit-project --no-hashes -q \
+  | grep -v '^#' | grep -v '^ ' | grep -v "sys_platform == 'win32'" | sed 's/ *;.*//' | sed '/^$/d' \
+  > requirements-pi.txt
 
 # Ship exactly what git tracks under these paths — NOT whatever a dev
 # checkout happens to have lying around locally. `git ls-files` is the
@@ -47,6 +54,7 @@ git ls-files -- "${TRACKED_PATHS[@]}" | grep -v '^scripts/benchmarks/' > "$FILEL
 # latter — so both are added by name rather than picked up by git ls-files.
 echo ".python-version" >> "$FILELIST"
 echo "wpu_client/VERSION" >> "$FILELIST"
+echo "requirements-pi.txt" >> "$FILELIST"
 
 zip -q "$OUT" -@ < "$FILELIST"
 echo "Wrote $OUT ($VER, $(wc -l < "$FILELIST") files)"
