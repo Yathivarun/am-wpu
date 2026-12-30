@@ -1,0 +1,31 @@
+# TEMPLATE — do not install this file directly.
+# scripts/setup.sh substitutes @RUN_USER@ and installs the result, checked with
+# `visudo -cf`, to /etc/sudoers.d/20-wpu-client (mode 0440).
+#
+# Exactly what the kiosk user needs root for, and nothing else: the systemctl
+# calls scripts/switch-mode.sh makes. A Pi OS first user ships with
+# `NOPASSWD: ALL`, which makes the kiosk user root in all but name — any bug
+# in the app that runs a command runs it as root. With this file in place that
+# blanket rule can be taken away (the fleet deploy does that, see
+# deploy/ansible, access role) without breaking mode switching.
+#
+# Arguments are matched exactly (tests/test_sudoers.py checks this file against
+# switch-mode.sh). Changing a systemctl call in switch-mode.sh
+# means changing it here too, or that command will start asking for a
+# password the kiosk user does not have.
+
+Cmnd_Alias WPU_START  = /usr/bin/systemctl start slideshow-server.service, \
+                        /usr/bin/systemctl start slideshow-diagnostic.service, \
+                        /usr/bin/systemctl start slideshow-only.service, \
+                        /usr/bin/systemctl start slideshow-demo.service
+Cmnd_Alias WPU_STOP   = /usr/bin/systemctl stop slideshow-server.service slideshow-diagnostic.service slideshow-only.service slideshow-demo.service
+Cmnd_Alias WPU_BOOT   = /usr/bin/systemctl enable slideshow-server.service, \
+                        /usr/bin/systemctl enable slideshow-diagnostic.service, \
+                        /usr/bin/systemctl enable slideshow-only.service, \
+                        /usr/bin/systemctl enable slideshow-demo.service, \
+                        /usr/bin/systemctl disable slideshow-server.service, \
+                        /usr/bin/systemctl disable slideshow-diagnostic.service, \
+                        /usr/bin/systemctl disable slideshow-only.service, \
+                        /usr/bin/systemctl disable slideshow-demo.service
+
+@RUN_USER@ ALL=(root) NOPASSWD: WPU_START, WPU_STOP, WPU_BOOT

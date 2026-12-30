@@ -15,7 +15,7 @@ set -euo pipefail
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$APP_DIR"
 
-STEPS=(perms apt venv dirs models config display units enable check)
+STEPS=(perms apt venv dirs models config display units sudoers enable check)
 
 usage() {
   echo "usage: scripts/setup.sh [--skip-apt] [--display hdmi|zuper] [--list] [step ...]"
@@ -265,6 +265,30 @@ Environment=XDG_RUNTIME_DIR=/run/user/$RUN_UID"
     ' "systemd/$unit" | $SUDO tee "/etc/systemd/system/$unit" >/dev/null
   done
   $SUDO systemctl daemon-reload
+}
+
+step_sudoers() {
+  echo "== sudoers: let $RUN_USER switch modes, and nothing else, as root"
+  # switch-mode.sh needs root for systemctl. Grant exactly those calls so the
+  # kiosk user's blanket sudo (Pi OS gives the first user NOPASSWD: ALL) can be
+  # removed without breaking mode switching. Checked with visudo before it is
+  # installed: a broken file in sudoers.d breaks sudo for everyone.
+  local tmp
+  tmp="$(mktemp)"
+  sed "s/@RUN_USER@/$RUN_USER/g" deploy/sudoers/wpu-client > "$tmp"
+  if ! $SUDO visudo -cf "$tmp" >/dev/null; then
+    rm -f "$tmp"
+    echo "   deploy/sudoers/wpu-client does not parse — not installed" >&2
+    exit 1
+  fi
+  $SUDO install -m 440 -o root -g root "$tmp" /etc/sudoers.d/20-wpu-client
+  rm -f "$tmp"
+  # Not removed here: taking a user's sudo away is a fleet decision, and doing
+  # it from a script that may be running under that very sudo would lock the
+  # operator out. `main.py --check` reports it while it is still there.
+  if id -nG "$RUN_USER" | tr ' ' '\n' | grep -qx sudo; then
+    echo "   note: $RUN_USER is still in the sudo group (full root) — see main.py --check"
+  fi
 }
 
 step_enable() {

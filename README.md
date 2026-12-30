@@ -71,7 +71,7 @@ Steps can be run on their own — useful when re-applying one thing, and it is
 how a deploy tool drives it:
 
 ```bash
-./scripts/setup.sh --list                # perms apt venv dirs models config display units enable check
+./scripts/setup.sh --list                # perms apt venv dirs models config display units sudoers enable check
 ./scripts/setup.sh --skip-apt            # everything but the slow half
 ./scripts/setup.sh config units          # just these
 WPU_USER=dreamvu ./scripts/setup.sh      # when running as root; the kiosk never runs as root
@@ -249,6 +249,12 @@ scripts/switch-mode.sh enable only   # change which mode starts on boot
 scripts/switch-mode.sh disable only
 scripts/switch-mode.sh check         # pre-flight, same as main.py --check
 ```
+
+The `systemctl` calls it makes are the only root access the kiosk user needs.
+`setup.sh sudoers` grants exactly those, from `deploy/sudoers/wpu-client`, so
+the blanket `NOPASSWD: ALL` that Pi OS gives its first user can be removed;
+`--check` reports `privilege WARN` for as long as it is still there.
+`sitetest.py` still needs full sudo — run it as an admin user.
 
 `status` prints both axes, which are independent — a unit can be running now
 without starting on boot, and vice versa:

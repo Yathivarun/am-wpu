@@ -432,6 +432,66 @@ def check_alloy() -> Result:
     return Result("alloy", OK, f"shipping journal, config {ALLOY_CONFIG}")
 
 
+def _sudo_listing() -> str | None:
+    """`sudo -n -l` for this user, or None when it cannot be read without a
+    password (or there is no sudo at all)."""
+    if shutil.which("sudo") is None:
+        return None
+    try:
+        done = subprocess.run(["sudo", "-n", "-l"], timeout=5, capture_output=True, text=True)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return done.stdout if done.returncode == 0 else None
+
+
+def _group_names() -> set[str]:
+    try:
+        import grp
+    except ImportError:  # not a POSIX host
+        return set()
+    names = set()
+    for gid in os.getgroups():
+        try:
+            names.add(grp.getgrgid(gid).gr_name)
+        except KeyError:
+            continue
+    return names
+
+
+def _unrestricted_rules(listing: str) -> list[str]:
+    """The rules in a `sudo -l` listing that allow any command: `(ALL) ALL`,
+    `(ALL : ALL) NOPASSWD: ALL` and the like."""
+    found = []
+    for line in listing.splitlines():
+        line = line.strip()
+        if not line.startswith("(") or ")" not in line:
+            continue
+        commands = line.split(")", 1)[1].strip()
+        # Drop tags (NOPASSWD:, SETENV:, ...) to get at the command list.
+        while ":" in commands and commands.split(":", 1)[0].isupper():
+            commands = commands.split(":", 1)[1].strip()
+        if commands == "ALL":
+            found.append(line)
+    return found
+
+
+def check_privilege() -> Result:
+    """Whether the kiosk user is root in all but name.
+
+    The app needs root for nothing at runtime, and mode switching needs only
+    the systemctl calls in /etc/sudoers.d/20-wpu-client. A user that can still
+    run anything as root turns any bug in the app into root on the device —
+    and the fleet is 50 of them. WARN, not FAIL: the kiosk itself works.
+    """
+    listing = _sudo_listing()
+    rules = _unrestricted_rules(listing) if listing else []
+    if any("NOPASSWD" in r for r in rules):
+        return Result("privilege", WARN, "passwordless root via sudo (NOPASSWD: ALL) — remove it")
+    if rules or _group_names() & {"sudo", "wheel", "admin"}:
+        return Result("privilege", WARN, "full root via sudo with a password — remove it")
+    return Result("privilege", OK, "no unrestricted sudo")
+
+
 def check_disk() -> Result:
     """Composed slides, the dataset writer and the log all need headroom."""
     try:
@@ -468,7 +528,9 @@ def run_checks(settings, diagnostic: bool, config_path: Path) -> list[Result]:
             results.append(check_demo_service(settings))
     else:
         results.append(check_server(settings))
-    results += [check_camera(), check_identity(), check_log_dir(), check_alloy(), check_disk()]
+    results += [
+        check_camera(), check_identity(), check_log_dir(), check_alloy(), check_privilege(), check_disk(),
+    ]
     return results
 
 

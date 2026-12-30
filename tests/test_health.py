@@ -333,6 +333,65 @@ def test_alloy_check_passes_when_shipping(monkeypatch, tmp_path):
     assert health.check_alloy().status == OK
 
 
+# ── privilege: the kiosk user must not be root in all but name ─────────
+
+PI_OS_FIRST_USER = """\
+Matching Defaults entries for dreamvu on wpu:
+    env_reset, mail_badpass
+
+User dreamvu may run the following commands on wpu:
+    (ALL : ALL) ALL
+    (ALL) NOPASSWD: ALL
+"""
+
+SCOPED_ONLY = """\
+User dreamvu may run the following commands on wpu:
+    (root) NOPASSWD: /usr/bin/systemctl start slideshow-server.service,
+        /usr/bin/systemctl stop slideshow-server.service slideshow-diagnostic.service slideshow-only.service
+"""
+
+
+def test_privilege_check_warns_on_passwordless_root(monkeypatch):
+    """What a Pi OS first user ships with — and what the fleet ran as."""
+    monkeypatch.setattr(health, "_sudo_listing", lambda: PI_OS_FIRST_USER)
+    monkeypatch.setattr(health, "_group_names", lambda: {"dreamvu", "sudo"})
+
+    result = health.check_privilege()
+
+    assert result.status == WARN
+    assert "NOPASSWD" in result.detail
+
+
+def test_privilege_check_warns_on_the_sudo_group_alone(monkeypatch):
+    """Password-protected root is still root: one leaked password away."""
+    monkeypatch.setattr(health, "_sudo_listing", lambda: None)
+    monkeypatch.setattr(health, "_group_names", lambda: {"dreamvu", "sudo", "video"})
+
+    result = health.check_privilege()
+
+    assert result.status == WARN
+    assert "NOPASSWD" not in result.detail
+
+
+def test_privilege_check_passes_with_only_the_scoped_rules(monkeypatch):
+    monkeypatch.setattr(health, "_sudo_listing", lambda: SCOPED_ONLY)
+    monkeypatch.setattr(health, "_group_names", lambda: {"dreamvu", "video"})
+
+    assert health.check_privilege().status == OK
+
+
+def test_privilege_check_passes_without_sudo(monkeypatch):
+    monkeypatch.setattr(health, "_sudo_listing", lambda: None)
+    monkeypatch.setattr(health, "_group_names", lambda: {"dreamvu"})
+
+    assert health.check_privilege().status == OK
+
+
+def test_unrestricted_rules_ignore_tags_and_scoped_commands():
+    assert health._unrestricted_rules(PI_OS_FIRST_USER) == ["(ALL : ALL) ALL", "(ALL) NOPASSWD: ALL"]
+    assert health._unrestricted_rules(SCOPED_ONLY) == []
+
+
 # ── run_checks: mode decides which checks apply ─────────────────────────
 
 
@@ -349,6 +408,7 @@ def test_run_checks_picks_the_checks_that_apply_to_this_mode(
     monkeypatch.setattr(health, "check_gallery", lambda s: Result("gallery", OK, ""))
     monkeypatch.setattr(health, "check_camera", lambda: Result("camera", OK, ""))
     monkeypatch.setattr(health, "check_picamera", lambda: Result("system", OK, ""))
+    monkeypatch.setattr(health, "check_privilege", lambda: Result("privilege", OK, ""))
 
     names = [
         r.name for r in health.run_checks(Settings(), diagnostic, tmp_path / "config.yaml")
