@@ -62,6 +62,40 @@ Builds from a clean worktree of the ref (never the working copy) and writes
 plus a channel pointer (`production.txt`, `release.txt`) holding the newest
 version on that channel.
 
+## Set up a unit by hand (verified on a clean, offline Pi 4)
+
+On the unit (Raspberry Pi OS bookworm 64-bit, user with sudo), with `H` = the
+package host:
+
+```bash
+H=http://192.168.1.11:8081/repository
+
+# 1. Package host for apt + pip, clock and NTP (fixes a Pi months behind)
+curl -fsS $H/raw-hosted/bootstrap/airgap-client.sh | sudo bash -s -- $H
+
+# 2. Release: newest on a channel (production, release) or a fixed version
+V=$(curl -fsS $H/raw-hosted/wpu-client/production.txt)
+mkdir -p ~/wpu-download && cd ~/wpu-download
+curl -fsS -O $H/raw-hosted/wpu-client/$V/wpu-client-$V.zip -O $H/raw-hosted/wpu-client/$V/wpu-client-$V.zip.sha256
+sha256sum -c wpu-client-$V.zip.sha256
+mkdir ~/am-wpu && cd ~/am-wpu && unzip -q ~/wpu-download/wpu-client-$V.zip
+
+# 3. Install (apt from the host, exact Python versions, units; ~1.5-3 min)
+./scripts/setup.sh                        # add --display zuper for the LED wall
+
+# 4. Scene art, then edit config/config.yaml for this site
+ASSETS_URL=$H/raw-hosted/wpu-assets scripts/fetch_assets.sh
+
+# 5. Verify, then run
+.venv/bin/python main.py --check          # expect "OK" (alloy WARN is optional)
+scripts/switch-mode.sh server             # or demo / diagnostic / only
+```
+
+`setup.sh` runs `apt-get upgrade` against the host, so units move to the
+package versions the host holds. Expected `--check` warnings: `alloy` (log
+shipping not installed). `fetch_assets.sh` reports `stock_images/4-6.png`
+missing: they are in the manifest but not in the art set anywhere yet.
+
 ## Switching to Nexus / production MinIO
 
 1. In `airgap.env`: `REPO_BACKEND=nexus`, `NEXUS_URL`, `NEXUS_USER`,
