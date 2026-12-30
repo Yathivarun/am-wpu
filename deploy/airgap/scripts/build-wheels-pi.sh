@@ -13,9 +13,9 @@ SRC=(pidng==4.0.9 pycairo==1.29.0 pygobject==3.42.2 python-prctl==1.8.1)
 # Build packages from the host's apt repo (apt sources set up by Ansible's airgap_client role).
 sudo apt-get install -y --no-install-recommends $BUILD_PKGS
 V="$(mktemp -d)"; python3 -m venv "$V"
-PIP=("$V/bin/pip" --disable-pip-version-check --index-url "$URL/pypi-hosted/simple/" --trusted-host "$HOST")
-"${PIP[@]}" install -q "setuptools<81" wheel meson-python meson ninja
-"${PIP[@]}" wheel --no-deps -w "$OUT/wheels" "${SRC[@]}"
+IDX=(--index-url "$URL/pypi-hosted/simple/" --trusted-host "$HOST")
+"$V/bin/pip" install -q "${IDX[@]}" "setuptools<81" wheel meson-python meson ninja patchelf
+"$V/bin/pip" wheel "${IDX[@]}" --no-deps -w "$OUT/wheels" "${SRC[@]}"
 ( cd "$OUT" && sha256sum wheels/* > SHA256SUMS.wheels )
 rm -rf "$V"
 echo "== built: $(ls "$OUT/wheels" | tr '\n' ' ') -> copy $OUT to the package host and run scripts/import.sh"

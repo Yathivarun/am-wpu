@@ -95,6 +95,12 @@ nexus() {  # same content, uploaded through the Nexus REST API (not yet run agai
     curl "${auth[@]}" --upload-file "$f" "$NEXUS_URL/repository/$NEXUS_RAW_REPO/${f#./}"; done)
 }
 
+bootstrap() {  # unit-side scripts, fetched with plain curl on a fresh Pi
+  mkdir -p "$RAW_DIR/bootstrap"
+  install -m 644 "$AIRGAP_DIR/scripts/airgap-client.sh" "$AIRGAP_DIR/scripts/build-wheels-pi.sh" "$RAW_DIR/bootstrap/"
+}
+
 verify
+[ "${REPO_BACKEND:-standin}" = standin ] && bootstrap
 case "${REPO_BACKEND:-standin}" in standin) standin ;; nexus) nexus ;; *) echo "REPO_BACKEND?" >&2; exit 1 ;; esac
 log "done: $(base_url)"

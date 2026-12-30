@@ -37,8 +37,10 @@ while read -r pkg; do
   fi
 done < "$REQ"
 # Build tools the Pi needs to turn the sources into wheels offline.
-for tool in "setuptools<81" wheel "meson-python" meson ninja "Cython<3.1" pip; do
-  "${PIP[@]}" -d "$OUT/wheels" --only-binary=:all: --python-version "$PI_PYTHON" \
+# With their dependencies (meson-python needs pyproject-metadata, packaging, ...).
+TOOLS=(uv run --no-project -q --with pip python -m pip download -q)
+for tool in "setuptools<81" wheel "meson-python" meson ninja patchelf "Cython<3.1" pip; do
+  "${TOOLS[@]}" -d "$OUT/wheels" --only-binary=:all: --python-version "$PI_PYTHON" \
     --implementation cp --abi "cp$PYV" "${PLAT[@]}" "$tool" >/dev/null 2>&1 || echo "note: no wheel for $tool"
 done
 ( cd "$OUT" && sha256sum wheels/* sdists/* > SHA256SUMS.wheels )

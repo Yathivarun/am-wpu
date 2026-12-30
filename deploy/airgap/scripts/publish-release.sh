@@ -6,6 +6,7 @@
 # Builds from a clean worktree of <ref>, never from the working copy, so the
 # bundle is exactly what git holds. Result:
 #   raw-hosted/wpu-client/<version>/wpu-client-<version>.zip (+ .sha256)
+#   raw-hosted/wpu-client/<version>/requirements-pi.txt (+ .sha256), pinned from uv.lock
 #   raw-hosted/wpu-client/<channel>.txt  (channel = branch name, or "release")
 . "$(dirname "$0")/lib.sh"
 REF="${1:?ref (tag or branch)}"
@@ -21,7 +22,13 @@ cp -n .python-version "$WT/" 2>/dev/null || echo "$PI_PYTHON" > "$WT/.python-ver
 ( cd "$WT" && scripts/make_release.sh "$VER" >/dev/null )
 mkdir -p "$T/raw/wpu-client/$VER"
 mv "$WT/wpu-client-$VER.zip" "$T/raw/wpu-client/$VER/"
-( cd "$T/raw/wpu-client/$VER" && sha256sum "wpu-client-$VER.zip" > "wpu-client-$VER.zip.sha256" )
+# Exact Python packages for the Pi, from the ref's own uv.lock (the zip carries
+# uv.lock, but pip on the unit installs from this pinned list).
+( cd "$WT" && uv export --frozen --no-dev --no-emit-project --no-hashes -q ) \
+  | grep -v '^#' | grep -v '^ ' | grep -v "sys_platform == 'win32'" | sed 's/ *;.*//' | sed '/^$/d' \
+  > "$T/raw/wpu-client/$VER/requirements-pi.txt"
+( cd "$T/raw/wpu-client/$VER" && sha256sum "wpu-client-$VER.zip" > "wpu-client-$VER.zip.sha256" \
+  && sha256sum requirements-pi.txt > requirements-pi.txt.sha256 )
 printf '%s\n' "$VER" > "$T/raw/wpu-client/$CHANNEL.txt"
 "$AIRGAP_DIR/scripts/import.sh" "$T" >/dev/null
 # The channel pointer must move even though import.sh never overwrites files.

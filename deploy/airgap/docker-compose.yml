@@ -6,6 +6,8 @@
 #   http://<host>:8081/repository/raw-hosted/<path>     releases, keys, files
 # and moving to the real Nexus later only changes the host (and adds a login).
 # Object storage (MinIO, S3 API) for compose images and capture backups.
+# Time (NTP, udp/123): the Pis have no RTC and no internet, so they take the
+# time from this host.
 #
 # Start:  cp airgap.env.example airgap.env && docker compose --env-file airgap.env up -d
 # See README.md.
@@ -45,3 +47,16 @@ services:
       test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/9000"]
       interval: 10s
       retries: 5
+
+  ntp:
+    # Serves this host's own clock (kept right by its own time sync) to the
+    # site network. chronyd runs with -x: it never changes the host clock.
+    # "127.127.1.1" makes the image add `local stratum 10`, so it keeps serving
+    # with no upstream server (air-gapped site).
+    image: cturra/ntp:latest
+    container_name: wpu-airgap-ntp
+    restart: unless-stopped
+    environment:
+      NTP_SERVERS: "127.127.1.1"
+      LOG_LEVEL: "0"
+    ports: ["${AIRGAP_BIND:-0.0.0.0}:${AIRGAP_NTP_PORT:-123}:123/udp"]
