@@ -1,0 +1,65 @@
+# Only ever as the deploy user. Run as the kiosk user, this would remove the
+# very sudo the play is running under and leave the unit unmanageable.
+- name: Refuse to lock down unless connected as the deploy user
+  ansible.builtin.assert:
+    that: ansible_user == deploy_user
+    fail_msg: >-
+      Connected as '{{ ansible_user }}'. Lockdown runs as '{{ deploy_user }}':
+      check that login works first: ansible wpu -m ping
+
+- name: Kiosk user's groups
+  ansible.builtin.command: "id -nG {{ wpu_user }}"
+  register: access_groups
+  changed_when: false
+
+- name: Take the kiosk user out of the sudo group
+  ansible.builtin.command: "gpasswd -d {{ wpu_user }} sudo"
+  when: "'sudo' in access_groups.stdout.split()"
+
+# Pi OS writes the first user's NOPASSWD: ALL into /etc/sudoers.d/010_pi-nopasswd.
+- name: Find blanket sudo rules for the kiosk user
+  ansible.builtin.find:
+    paths: /etc/sudoers.d
+    contains: '^{{ wpu_user }}\s+ALL\s*=\s*(\([^)]*\)\s*)?(NOPASSWD:\s*)?ALL\s*$'
+  register: access_blanket
+
+- name: Remove them
+  ansible.builtin.lineinfile:
+    path: "{{ item }}"
+    regexp: '^{{ wpu_user }}\s+ALL\s*=\s*(\([^)]*\)\s*)?(NOPASSWD:\s*)?ALL\s*$'
+    state: absent
+    validate: /usr/sbin/visudo -cf %s
+  loop: "{{ ['/etc/sudoers'] + (access_blanket.files | map(attribute='path') | list) }}"
+
+- name: What the kiosk user may still run as root
+  ansible.builtin.command: "sudo -l -U {{ wpu_user }}"
+  register: access_sudo_l
+  changed_when: false
+
+- name: Fail if the kiosk user can still run anything as root
+  ansible.builtin.assert:
+    that: >-
+      access_sudo_l.stdout_lines | map('trim')
+      | select('search', '\)\s*(NOPASSWD:\s*)?ALL$') | list | length == 0
+    fail_msg: "{{ wpu_user }} can still run anything as root: {{ access_sudo_l.stdout }}"
+
+# Keys only from here on. The console login is not affected.
+- name: No SSH password logins
+  ansible.builtin.copy:
+    content: |
+      # Managed by Ansible (access role). Keys only.
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      PermitRootLogin no
+    dest: /etc/ssh/sshd_config.d/10-wpu.conf
+    owner: root
+    group: root
+    mode: "0644"
+    validate: /usr/sbin/sshd -t -f %s
+  register: access_sshd
+
+- name: Reload sshd
+  ansible.builtin.systemd:
+    name: ssh
+    state: reloaded
+  when: access_sshd is changed

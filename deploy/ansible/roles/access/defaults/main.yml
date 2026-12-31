@@ -1,0 +1,15 @@
+# Who Ansible logs in as. Separate from the kiosk user (wpu_user), which runs
+# the app: an app user that can sudo anything turns any app bug into root.
+deploy_user: wpu-deploy
+
+# Public keys allowed to log in as deploy_user, read on the control machine.
+# One file per person or machine; removing a file and re-running revokes it.
+deploy_ssh_pubkey_files:
+  - ~/.ssh/id_ed25519_wpu_ansible.pub
+
+# The kiosk user. It keeps only the mode-switching sudo rules.
+wpu_user: dreamvu
+
+# Second stage, run as deploy_user once that login is proven: remove the kiosk
+# user's blanket sudo and turn off SSH password logins.
+access_lockdown: false

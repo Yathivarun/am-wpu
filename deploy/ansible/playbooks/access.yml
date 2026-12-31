@@ -1,0 +1,14 @@
+# Deploy login, kiosk user's sudo, SSH host-key check.
+#
+#   stage 1, connected as the image's first user:
+#     ansible-playbook playbooks/access.yml -e ansible_user=dreamvu
+#   check the deploy login works:
+#     ansible wpu -m ping
+#   stage 2, connected as the deploy user:
+#     ansible-playbook playbooks/access.yml -e access_lockdown=true
+- name: Access
+  hosts: wpu
+  become: true
+  gather_facts: true
+  roles:
+    - access

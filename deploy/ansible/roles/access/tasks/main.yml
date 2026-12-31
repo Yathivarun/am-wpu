@@ -1,0 +1,65 @@
+# Host keys first: host_key_checking only protects anything if every unit has
+# its own key. Units cloned from one configured card share that card's keys,
+# so one stolen card would let its holder pose as every unit.
+- name: Refuse to go on if units share an SSH host key
+  ansible.builtin.assert:
+    that: host_keys | length == host_keys | unique | length
+    fail_msg: >-
+      Some units share an SSH host key (cloned SD card). On each one, from its
+      own console: sudo rm /etc/ssh/ssh_host_* && sudo dpkg-reconfigure
+      openssh-server, then re-enroll it: scripts/enroll-host.sh --replace <ip>
+  vars:
+    host_keys: >-
+      {{ ansible_play_hosts | map('extract', hostvars)
+         | map(attribute='ansible_ssh_host_key_ed25519_public', default='')
+         | reject('equalto', '') | list }}
+  run_once: true
+
+- name: Deploy user (SSH key only, no password)
+  ansible.builtin.user:
+    name: "{{ deploy_user }}"
+    shell: /bin/bash
+    create_home: true
+    password: "!"
+
+- name: Deploy user's .ssh folder
+  ansible.builtin.file:
+    path: "/home/{{ deploy_user }}/.ssh"
+    state: directory
+    owner: "{{ deploy_user }}"
+    group: "{{ deploy_user }}"
+    mode: "0700"
+
+- name: Allowed keys for the deploy user (exactly these, nothing else)
+  ansible.builtin.copy:
+    content: |
+      {% for f in deploy_ssh_pubkey_files %}
+      {{ lookup('file', f) | trim }}
+      {% endfor %}
+    dest: "/home/{{ deploy_user }}/.ssh/authorized_keys"
+    owner: "{{ deploy_user }}"
+    group: "{{ deploy_user }}"
+    mode: "0600"
+
+- name: Deploy user may run anything as root
+  ansible.builtin.copy:
+    content: "{{ deploy_user }} ALL=(ALL) NOPASSWD: ALL\n"
+    dest: /etc/sudoers.d/10-wpu-deploy
+    owner: root
+    group: root
+    mode: "0440"
+    validate: /usr/sbin/visudo -cf %s
+
+# The same file setup.sh installs, from the same place: deploy/sudoers/.
+- name: Kiosk user may only switch modes
+  ansible.builtin.copy:
+    content: "{{ lookup('file', role_path + '/../../../sudoers/wpu-client') | replace('@RUN_USER@', wpu_user) }}\n"
+    dest: /etc/sudoers.d/20-wpu-client
+    owner: root
+    group: root
+    mode: "0440"
+    validate: /usr/sbin/visudo -cf %s
+
+- name: Lock down (second stage)
+  ansible.builtin.include_tasks: lockdown.yml
+  when: access_lockdown | bool

@@ -1,0 +1,16 @@
+# Site-wide settings for WPU units. Every address is a variable: moving from the
+# stand-in to Nexus / production MinIO means changing these, nothing else.
+airgap_host: 192.168.1.11
+airgap_repo_url: "http://{{ airgap_host }}:8081/repository"
+airgap_ntp_servers: ["{{ airgap_host }}"]
+
+# The kiosk user: runs the app, owns its files, may only switch modes as root.
+wpu_user: dreamvu
+
+# SSH keys allowed to log in as wpu-deploy, one file per person or machine.
+deploy_ssh_pubkey_files:
+  - ~/.ssh/id_ed25519_wpu_ansible.pub
+
+# Which build to run: a channel pointer (production, release) or a fixed version.
+wpu_channel: production
+# wpu_version: production-f872350eb6
